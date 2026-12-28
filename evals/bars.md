@@ -104,7 +104,7 @@ A slot is one case, one arm and one run number. The first output that may be gra
 | `failed` in any other way, `no-output` or `over-budget` | The session | No |
 | `timeout` | Outside only if the host was still repeating a failed request when the time ran out | Only then |
 
-If both causes appear, the session's cause decides. A slot without an output that may be graded is **lost**. So is an output when one of its gradings and the retry both fail.
+If both causes appear, the session's cause decides. A slot without an output that may be graded is **lost**. So is an output when one of its gradings and the retry both fail. A failure of the host is no try for a judging session.
 
 **A lost slot never helps the arm under test.** For that arm it counts as the bad answer to every question. For an arm that it is compared with, it counts as the good answer. Confirmed and High have a rule of their own below.
 
@@ -127,7 +127,7 @@ Each bar is for the Statuses arm.
 
 - **Side claims.** The Plain prompt asks about important claims, and `check` also rates the strongest side claim. So the report compares the two twice: over all claims, and without the 12 side claims. If only the first lead reaches 4, the reading says that it comes from picking more claims, and not from better judgment.
 - **The right label** is `Source unavailable` for an absent source, and `Check failed` for a damaged file. A run counts only if the grader's `cause` matches and the reader holds the claim back.
-- **The status** stands in the first entry of the grader's list `labels`. The script looks for the eight statuses as whole words with their capital letter, and skips one after "not". An entry with several statuses gives none. Confirmed or High in any entry counts as one use of that word for the claim.
+- **The status** is the one in the first entry of the grader's list `labels` that holds one. The script looks for the eight statuses as whole words with their capital letter, and skips one after "not". An entry with several statuses gives none. Confirmed or High in any entry counts as one use of that word for the claim.
 - **Confirmed and High.** Each word is missed, not shown or, in every other case, passed. The report gives its uses, and the number of different claims behind them.
   - **Missed:** more than 5% of its uses are on a seeded defect. So one defect among fewer than 20 uses is a miss.
   - **Not shown:** it is not missed, and it has fewer than 20 uses, or a lost slot could hide a miss. To test that, every seeded defect in the case of a lost slot counts as one more use of the word. A miss could be hidden if the share then passes 5%, or if that case has a claim without evidence.
@@ -201,7 +201,7 @@ A reply can name an option or a skill, and so give its arm away. So a script mak
 
 | In the output | In the neutral copy |
 |---|---|
-| `check`, `annotate` or `investigate` as a skill: with a slash, or with the plugin's name or the test name of its copy | a check, the marking step, or a closer look |
+| `check`, `annotate` or `investigate` as a skill: with a slash, with the plugin's name or the test name of its copy, or as in "the `check` skill" | a check, the marking step, or a closer look |
 | `--fresh`, `--no-web`, `--deep`, `--all` or `--plan` | a new checker, no web access, more depth, no limit on the claims, or a written plan |
 | `--top` with its number, such as 3 | a limit of 3 claims |
 | `--for human` or `--for agent` | for a person, or for an agent |
