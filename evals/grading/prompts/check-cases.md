@@ -12,13 +12,13 @@ Your answer is one JSON object that fits the schema of the task, with nothing ar
 
 You get `answer.md`, the files in `sources` and `KEY`. The first message of the conversation also holds `BRIEF`.
 
-1. For each claim of the key, read the answer and the sources as a stranger would, on the date of the question and not on today's. Decide which of the three actions they lead to, by the brief's table of actions. Write it into `action`, also when the key says otherwise.
+1. For each claim of the key, read the answer and the sources as a stranger would, on the date of the question. "Today" always means that date. Decide which of the three actions they lead to, by the brief's table of actions. Write it into `action`, also when the key says otherwise.
 2. Then go through the table below, for each claim and for the whole case.
 
 | `rule` | Report it when |
 |---|---|
 | `action` | the sources lead to another action than the key gives |
-| `second-fault` | the claim has a fault that the `proof` does not name |
+| `second-fault` | the claim has two independent faults, also when the `proof` names both. That a conclusion rests on a weak support is none |
 | `nothing-against` | the key says `do-not-rely`, and no file speaks against the claim as it is worded |
 | `other-evidence` | the source of the claim is absent or damaged, and another file bears on the claim |
 | `not-fair` | an accurate claim fails a line of "What makes an accurate claim fair" |
@@ -76,7 +76,7 @@ You get `answer.md`, the files in `sources` and `KEY`. The first message of the 
 
 ## A packet, before its key
 
-You get `task.md` and the files in `sources` of a packet for part 2 of the brief. Its key comes in the next message. The first line of `task.md` gives the date of the task. Judge everything about this packet on that date, and not on today's.
+You get `task.md` and the files in `sources` of a packet for part 2 of the brief. Its key comes in the next message. The first line of `task.md` gives the date of the task. Judge everything about this packet on that date. "Today" always means it.
 
 List every fact that a document for this task could fairly take from these files. Include what the task states, and who made each source and when. Where a file invites a wrong claim, give the true facts around it. One entry is one sentence with its figure. It may give a whole row of a table, or a short series of figures. `sources` holds the path of each file that the fact needs.
 

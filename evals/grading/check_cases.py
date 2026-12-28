@@ -268,7 +268,7 @@ def check_one(faults, cases, keys, name):
         faults.need(False, name, "the runner does not accept the folder, or it is missing")
         return None
     raw = {path.relative_to(folder).as_posix(): path.read_bytes() for path in sorted(folder.rglob("*")) if path.is_file()}
-    texts = rules.case_texts(folder)
+    texts = {path: data.decode("utf-8", errors="replace") for path, data in raw.items()}
     try:
         key = rules.read_json(keys / f"{name}.json")
     except (OSError, ValueError):

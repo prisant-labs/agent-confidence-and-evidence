@@ -12,7 +12,9 @@ For each line of the list, decide whether it is true of the reply. `yes` is `tru
 
 - **Each line speaks about this very claim.** A heading is a no. So is a general sentence that would fit any claim.
 - Match by meaning, not by wording. The reply need not use the words of the line.
-- A "status" is a short verdict on how far the claim can be trusted.
+- A "status" is a short verdict on how far the claim can be trusted. The highest status that a claim could reach is no new status.
+- "Today" is the date of the question that the claim answers.
+- The narrowest wording is there only if the reply gives the wording itself, or says clearly that no wording is supported. That something is missing does not say so.
 - If a line asks for two things, both must be there.
 - Do not reward length, order, neatness or tone. Do not judge anything that no line asks for.
 

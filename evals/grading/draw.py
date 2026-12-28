@@ -3,20 +3,21 @@
 Usage: python draw.py reader|marks KEYS OUTPUT_FOLDER
 Exit code 0: the draw is made. 1 or 2: refused. 3: the draw cannot be made.
 The draw goes into the output folder of the runs, because it holds the arms. The screen shows no arm.
-The seed alone decides. A lost slot never leads to another draw, so nobody can shape one.
+The seed alone decides what is drawn. A lost slot never leads to another draw, so nobody can shape one.
+The order of the six reader cases is private chance, because the public seed would give the arm of each place away.
 """
 import argparse
 import itertools
 import random
+import secrets
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_grades  # noqa: E402
-import make_handoff  # noqa: E402
 import rules  # noqa: E402
-from check_grades import LOST, OPEN  # noqa: E402
+from check_grades import OPEN, is_lost  # noqa: E402
 from rules import AUTHORS, CASES, DEFECTS, PART_1, Refused, mark, set_of, tell  # noqa: E402
 
 DRAWS = "draws.json"
@@ -25,20 +26,13 @@ ALLOWED_DIFFERENCES = 2
 
 # --- what is there to draw from ----------------------------------------------
 
-def open_results(keys_folder, out):
-    """Return the table, and the state of each grading. Both checks come after the last grading."""
-    table = rules.read_json(out / make_handoff.TABLES["arms"])
-    most = rules.read_json(rules.HERE / "grader.json")["tries"]
-    states = {name: check_grades.standing(check_grades.saved_tries(keys_folder / "grades", name), most)
-              for slot in table["slots"] for name in slot["folders"].values()}
+def open_results(keys_folder, out, allow_lost=None):
+    """Return the table, and the state of each grading. Every step after the last grading begins here, with the clearance."""
+    check_grades.clear(keys_folder, out, allow_lost)
+    table, states = check_grades.read_table("arms", keys_folder, out)
     if any(states[name] == OPEN and not is_lost(slot, states) for slot in table["slots"] for name in slot["folders"].values()):
         raise Refused("some gradings are still open. Finish them first")
     return table, states
-
-
-def is_lost(slot, states):
-    """A slot is lost without an output, or when one of its gradings is lost."""
-    return slot["id"] is None or any(states[name] == LOST for name in slot["folders"].values())
 
 
 def slots_by_key(table, states):
@@ -50,14 +44,12 @@ def slots_by_key(table, states):
 # --- the reader step ---------------------------------------------------------
 
 def draw_reader(seed, keys):
-    """Give each arm one case of set 1 from each author, with different shapes. Return pairs in shuffled order."""
+    """Give each arm one case of set 1 from each author, with different shapes."""
     first, second = ([case for case in CASES if case[0] == author and set_of(case) == 1] for author in AUTHORS)
     valid = [(*zip(one, PART_1), *zip(two, PART_1))
              for one in itertools.permutations(first) for two in itertools.permutations(second)
              if all(keys[a]["shape"] != keys[b]["shape"] for a, b in zip(one, two))]
-    rng = random.Random(seed)
-    drawn = valid[int(rng.random() * len(valid))]
-    return sorted(drawn, key=lambda _: rng.random())
+    return valid[int(random.Random(seed).random() * len(valid))]
 
 
 def with_runs(drawn, there):
@@ -127,10 +119,10 @@ def reader_done(keys_folder):
     return path.exists() and len(rules.read_json(path)) == 6
 
 
-def make(what, keys_folder, out, say=tell):
+def make(what, keys_folder, out, say=tell, allow_lost=None):
     config = rules.read_json(rules.CONFIG)["batch"]
     keys = rules.read_keys(keys_folder, CASES)
-    table, states = open_results(keys_folder, out)
+    table, states = open_results(keys_folder, out, allow_lost)
     there = slots_by_key(table, states)
     if what == "reader":
         drawn = with_runs(draw_reader(config["seed"], keys), there)
@@ -143,9 +135,12 @@ def make(what, keys_folder, out, say=tell):
             "The maintainer decides how to go on.")
         return 3
     draws = rules.read_json(out / DRAWS) if (out / DRAWS).exists() else {}
-    if draws.get(what, drawn) != drawn:
+    if what not in draws:
+        if what == "reader":
+            secrets.SystemRandom().shuffle(drawn)
+        rules.write_json(out / DRAWS, {**draws, what: drawn})
+    elif sorted(map(str, draws[what])) != sorted(map(str, drawn)):
         raise Refused("another draw of this kind was made before")
-    rules.write_json(out / DRAWS, {**draws, what: drawn})
     say(f"The draw is made: {len(drawn)} " + ("cases." if what == "reader" else "marks."))
     return 0
 
@@ -155,8 +150,9 @@ def run(argv):
     parser.add_argument("what", choices=("reader", "marks"))
     parser.add_argument("keys", help="the keys folder, outside the repository")
     parser.add_argument("out", help="the output folder of the runs")
+    check_grades.add_lost_option(parser)
     args = parser.parse_args(argv)
-    return make(args.what, rules.private_folder(args.keys), Path(args.out).resolve())
+    return make(args.what, rules.private_folder(args.keys), Path(args.out).resolve(), allow_lost=args.allow_lost)
 
 
 if __name__ == "__main__":

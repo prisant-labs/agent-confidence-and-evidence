@@ -1,7 +1,7 @@
 """Start one judging session, give it a message, and read from its events and its log what happened.
 
 The message goes through the standard input, which ends after it. The session opens no file and calls no tool.
-What this script does not understand in the events counts as a tool call.
+An answer counts only if the events and the host's own log can be read, and show what the session did.
 Nothing here opens a sign-in file. Of the Codex home folder, only the log of the session itself is read.
 """
 import contextlib
@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rules  # noqa: E402
 from rules import HERE, Refused, sha256  # noqa: E402
 from judge import last_result, read_stream, review  # noqa: E402
-from run_case import find_claude, host_version, session_env, step_state, stop_process, total_cost  # noqa: E402
+from run_case import find_claude, hold, host_version, read_cost, session_env, step_state, stop_process  # noqa: E402
 
 SETTINGS = HERE / "grader.json"
 # How a session ended.
@@ -59,9 +59,11 @@ def feed(pipe, data):
 def run_process(command, message, room, env, seconds, events_path):
     """Run a session in an empty folder. Return its exit code, and whether the time ran out.
 
-    Codex on Windows reads its message from a pipe only, and not from a file.
+    Codex on Windows reads its message from a pipe only, and not from a file. The events of an earlier session
+    are never written over.
     """
-    with open(events_path, "wb") as out, open(events_path.with_suffix(".stderr.txt"), "wb") as errors:
+    with open(events_path, "xb") as out, open(events_path.with_suffix(".stderr.txt"), "wb") as errors:
+        hold(out)
         process = subprocess.Popen(command, cwd=room, env=env, stdin=subprocess.PIPE, stdout=out, stderr=errors,
                                    start_new_session=os.name != "nt")
         # A thread writes, because a session that never reads would hold the writer beyond the time limit.
@@ -93,9 +95,12 @@ def empty_room(path):
 # --- Codex -------------------------------------------------------------------
 
 def read_codex_events(raw):
-    """Return what the event stream shows: the thread, the last answer, the usage, tool calls and the end."""
+    """Return what the event stream shows: the thread, the last answer, the usage, tool calls and the end.
+
+    An item that nobody knows counts as a tool call. A line or an event that nobody knows proves no call, and no answer either.
+    """
     events, broken = read_stream(raw)
-    seen = {"thread": None, "text": None, "usage": None, "tools": bool(broken), "ended": False, "trouble": False}
+    seen = {"thread": None, "text": None, "usage": None, "tools": False, "ended": False, "trouble": False, "clear": not broken}
     for event in events:
         kind, item = event.get("type"), event.get("item") if isinstance(event.get("item"), dict) else None
         if kind == "thread.started":
@@ -110,7 +115,7 @@ def read_codex_events(raw):
             elif item["type"] == "agent_message" and kind == "item.completed" and item.get("phase") != "commentary":
                 seen["text"] = item.get("text")
         elif kind not in QUIET_EVENTS:
-            seen["tools"] = True
+            seen["clear"] = False
     return seen
 
 
@@ -125,16 +130,16 @@ def print_of(message):
     return sha256(message.strip().encode("utf-8"))
 
 
-def read_codex_log(lines, ours, home):
+def read_codex_log(raw, ours, home):
     """Name everything in a session's log that is neither the host's own nor one of our messages.
 
-    `ours` holds the hashes of our messages. Return those names, and whether the log shows a tool call.
-    No text of an instruction is returned.
+    `ours` holds the hashes of our messages. Return those names, whether the log shows a tool call, and the hashes
+    that it holds. A log with a line that cannot be read holds none. No text of an instruction is returned.
     """
     own_skills = str(home / "skills" / ".system").replace("\\", "/").lower()
-    names, tools = set(), False
-    for line in lines:
-        payload = json.loads(line).get("payload")
+    names, tools, held, (events, broken) = set(), False, set(), read_stream(raw)
+    for event in events:
+        payload = event.get("payload")
         if not isinstance(payload, dict):
             continue
         if "call" in str(payload.get("type")):
@@ -148,6 +153,7 @@ def read_codex_log(lines, ours, home):
         kinds, parts = about.get("content_item_kinds") or [], payload.get("content") or []
         for number, part in enumerate(parts):
             kind, text = kinds[number] if number < len(kinds) else "unknown", str(part.get("text", ""))
+            held.add(print_of(text))
             if kind in HOST_PARTS or print_of(text) in ours:
                 continue
             if kind == "host_skills.instructions":
@@ -156,7 +162,7 @@ def read_codex_log(lines, ours, home):
                     continue
                 kind = "skills outside the host's own"
             names.add(kind)
-    return sorted(names), tools
+    return sorted(names), tools, set() if broken else held
 
 
 class Codex:
@@ -196,7 +202,7 @@ class Codex:
             return [*self.program, "exec", "resume", *self.settings["resume_args"], *model, *rest, thread, "-"]
         return [*self.program, "exec", "-C", str(room), *self.settings["start_args"], *model, *rest, "-"]
 
-    def ask(self, message, schema, events_path, thread=None, room=None, earlier=()):
+    def ask(self, message, schema, events_path, thread=None, room=None, earlier=(), before=0.0):
         """Send one message, and return what happened. `earlier` holds the hashes of the messages before it."""
         with tempfile.TemporaryDirectory(prefix="s-") as aside, empty_room(room) as room:
             schema_path = Path(aside) / "schema.json"
@@ -205,20 +211,20 @@ class Codex:
             code, late = run_process(self.command(schema_path, room, thread), message, room, self.env,
                                      self.settings["timeout_seconds"], events_path)
             seconds = round(time.monotonic() - began, 1)
-        return self.read(events_path, code, late, seconds, {*earlier, print_of(message)})
+        return self.read(events_path, code, late, seconds, print_of(message), earlier)
 
-    def read(self, events_path, code, late, seconds, ours):
+    def read(self, events_path, code, late, seconds, mine, earlier=(), before=0.0):
         """Read what a finished session left. `code` is None when the script that started it has died."""
         seen = read_codex_events(events_path.read_bytes())
         log = find_log(self.home, seen["thread"])
-        names, tools = (read_codex_log(log.read_text(encoding="utf-8").splitlines(), ours, self.home)
-                        if log else (["the host's log was not found"], False))
-        # A session that ended with an answer is judged by it. One that the host broke says nothing.
-        ended = seen["ended"] and code in (0, None) and not seen["trouble"]
+        names, tools, held = read_codex_log(log.read_bytes() if log else b"", {*earlier, mine}, self.home)
+        # A session that ended with an answer is judged by it, if its log shows our message. One that the host broke says nothing.
+        clear = seen["clear"] and mine in held
+        ended = seen["ended"] and code in (0, None) and not seen["trouble"] and clear
         state = ANSWERED if ended and seen["text"] is not None else FAILED if late or ended else OUTSIDE
-        return {"state": state, "timeout": late, "tool_called": seen["tools"] or tools, "not_ours": names,
+        return {"state": state, "timeout": late, "tool_called": seen["tools"] or tools, "not_ours": names, "clear": clear,
                 "text": seen["text"], "thread": seen["thread"], "seconds": seconds, "exit_code": code,
-                "usage": seen["usage"], "cost_usd": None}
+                "usage": seen["usage"], "cost_usd": None, "cost_at_least_usd": 0.0}
 
 
 # --- Claude Code, in the clean setup of the runner ---------------------------
@@ -237,26 +243,25 @@ class Claude:
         return {"host": self.name, "version": self.version, "model": self.config["model"],
                 "effort": self.config["effort"], "separate_home": True}
 
-    def ask(self, message, schema, events_path, thread=None, room=None, earlier=()):
-        """Send one message. The schema is checked afterwards, because the host has no such option without a tool."""
-        with empty_room(room) as room:
-            return self.ask_in(room, message, events_path, thread)
+    def ask(self, message, schema, events_path, thread=None, room=None, earlier=(), before=0.0):
+        """Send one message. The schema is checked afterwards, because the host has no such option without a tool.
 
-    def read(self, events_path, code, late, seconds, ours):
-        """A session whose script died is asked again, because its money and its end are unknown."""
-        return {"state": OUTSIDE, "timeout": False, "tool_called": False, "not_ours": [], "text": None, "thread": None,
-                "seconds": None, "exit_code": None, "usage": None, "cost_usd": None}
-
-    def ask_in(self, room, message, events_path, thread):
+        `before` is what the conversation had cost before, because the host reports the total of all its messages.
+        """
         isolation, session = self.config["isolation"], thread or str(uuid.uuid4())
         command = [*self.program, "-p", "--output-format", "stream-json", "--verbose",
                    "--model", self.config["model"], "--effort", self.config["effort"],
                    "--max-budget-usd", str(self.limit), *isolation["args"],
                    "--permission-mode", isolation["permission_mode"], "--settings", json.dumps(isolation["settings"]),
                    "--tools", "", "--resume" if thread else "--session-id", session]
-        began = time.monotonic()
-        code, late = run_process(command, message, room, self.env, self.config["timeout_seconds"], events_path)
-        events, broken = read_stream(events_path.read_bytes())
+        with empty_room(room) as room:
+            began = time.monotonic()
+            code, late = run_process(command, message, room, self.env, self.config["timeout_seconds"], events_path)
+            return self.read(events_path, code, late, round(time.monotonic() - began, 1), print_of(message), (), before, session, room)
+
+    def read(self, events_path, code, late, seconds, mine, earlier=(), before=0.0, session=None, room=""):
+        """Read what a session left. The answer of one whose script died does not count, but its tool calls and its money do."""
+        isolation, (events, broken) = self.config["isolation"], read_stream(events_path.read_bytes())
         result, builtin = last_result(events), isolation["builtin_skills"]
         # Without the Skill tool the host may list none of its own skills. One that is missing adds nothing to a session.
         listed = [name for name in (events[0].get("skills") if events else None) or [] if name in builtin]
@@ -264,7 +269,7 @@ class Claude:
                 "permission_mode": isolation["permission_mode"], "tools": [], "kit_name": None, "own_skills": [],
                 "builtin_plugins": isolation["builtin_plugins"], "skills": listed,
                 "work": str(room), "kit": None, "rules_page": None}
-        ended = step_state(result, code, late) == "ok"
+        ended = step_state(result, code, late) == "ok" and not broken
         try:
             reasons = review(events, broken, want, finished=ended)["reasons"]
         except Exception:
@@ -272,41 +277,8 @@ class Claude:
         tool = any(reason.startswith(("a tool that", "Skill:")) for reason in reasons)
         # The reasons of the judge can hold a path, so only their number and sort leave this function.
         other = sorted({reason.split(":")[0].split(",")[0] for reason in reasons} if reasons and not tool else [])
+        cost, least = read_cost(events, session, before)
         return {"state": ANSWERED if ended else FAILED if late else OUTSIDE, "timeout": late, "tool_called": tool,
-                "not_ours": other, "text": result.get("result"), "thread": session,
-                "seconds": round(time.monotonic() - began, 1), "exit_code": code, "usage": result.get("usage"),
-                "cost_usd": total_cost(result, 0)}
-
-
-# --- the first look ----------------------------------------------------------
-
-HARMLESS = "Answer with one JSON object that says that you are ready. Open no file, and use no tool."
-READY = {"type": "object", "additionalProperties": False, "required": ["ready"], "properties": {"ready": {"type": "boolean"}}}
-
-
-def first_look(host, folder, accept, say):
-    """Start one harmless session before the first scored one, and see what it received.
-
-    With a separate home folder the start must be clean, unless the maintainer accepts what is left.
-    Without one, the record says what was in view. Return that record.
-    """
-    path = folder / "clean-start.json"
-    if path.exists():
-        record = rules.read_json(path)
-        if record["about"] == host.about():
-            return check_start(host, record, accept)
-    folder.mkdir(parents=True, exist_ok=True)
-    seen = host.ask(HARMLESS, READY, folder / "clean-start.events.jsonl")
-    if seen["state"] != ANSWERED or seen["tool_called"]:
-        raise Refused("the harmless first session gave no answer, or it called a tool. Its events are kept")
-    record = {"about": host.about(), "not_ours": seen["not_ours"], "message_sha256": print_of(HARMLESS)}
-    rules.write_json(path, record)
-    say("First look: " + ("a clean start." if not record["not_ours"] else "not clean: " + ", ".join(record["not_ours"]) + "."))
-    return check_start(host, record, accept)
-
-
-def check_start(host, record, accept):
-    if record["not_ours"] and host.about()["separate_home"] and not accept:
-        raise Refused("the session started with something that is not ours: " + ", ".join(record["not_ours"])
-                      + ". The maintainer can accept it with --accept-start")
-    return record
+                "not_ours": other, "clear": not broken, "text": result.get("result"), "thread": session,
+                "seconds": seconds, "exit_code": code, "usage": result.get("usage"),
+                "cost_usd": None if broken else cost, "cost_at_least_usd": least}

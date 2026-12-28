@@ -10,7 +10,7 @@ They need Python 3.11 or later and the standard library. The grader also needs a
 | `run_checks.py` | Starts the checks of the cases and of the statements, and the judge of `investigate` |
 | `make_handoff.py` | Makes the neutral copies, and one folder for each judging session |
 | `run_grades.py` | Starts the grading sessions, checks each answer and retries once |
-| `check_grades.py` | Checks a saved grading again |
+| `check_grades.py` | Checks a saved grading again, and counts the lost slots for every step |
 | `draw.py` | Draws the six reader cases and the 15 marks |
 | `ask.py` | Asks the maintainer for the answers of both checks |
 | `score.py` | Computes the results and writes the report |
@@ -42,9 +42,9 @@ The maintainer may run every command here. An agent may run the ones that say so
 | 3. Write the lists of hashes | `check_cases.py CASES KEYS --write-hashes FILE` | Yes | The same as in step 1 |
 | 4. Run the arms, and the checks of `investigate` | See [the runner](../runner/README.md) | Yes | Counts and costs |
 | 5. Make the neutral copies | `make_handoff.py arms CASES KEYS OUT --frozen FILE --hashes FILE` | Yes | Three counts |
-| 6. Grade | `run_grades.py KEYS OUT --frozen FILE` | Yes | Counts and broken rules |
+| 6. Grade | `run_grades.py KEYS OUT --frozen FILE` | Yes | Counts, and how many rules of which sort an answer broke |
 | 7. Check the statements | `run_checks.py statements CASES KEYS OUT --frozen FILE` | Yes | Counts and packet names |
-| 8. Judge `investigate` | `make_handoff.py investigate CASES KEYS OUT --frozen FILE --hashes FILE`, then `run_checks.py investigate KEYS OUT --frozen FILE` | Yes | Counts and broken rules |
+| 8. Judge `investigate` | `make_handoff.py investigate CASES KEYS OUT --frozen FILE --hashes FILE`, then `run_checks.py investigate KEYS OUT --frozen FILE` | Yes | The same as in step 6 |
 | 9. The reader step | `draw.py reader KEYS OUT`, then `ask.py reader CASES KEYS OUT` | Only the draw | **Text of six cases**, and no arm |
 | 10. The check of 15 marks | `draw.py marks KEYS OUT`, then `ask.py marks CASES KEYS OUT` | Only the draw | **Text of up to 15 outputs**, and the grader's marks at the end |
 | 11. Only if more than 2 of 15 differ | `ask.py redo CASES KEYS OUT` | No | **Text of the outputs of part 1**, one after another |
@@ -52,7 +52,9 @@ The maintainer may run every command here. An agent may run the ones that say so
 
 - **The author corrects once.** After step 2, the corrections stand in `checks/corrections-a.json` or `corrections-b.json` in the keys folder. Give the author the name of that file, and do not open it.
 - **The scripts read the runs as the batch does.** They refuse while the batch itself would stop, such as for a file that is missing or changed. They also refuse a part of the test.
-- **`score.py` refuses** until steps 7 to 11 are done. It also refuses when an arm lost more than two slots.
+- **Nothing may change after the handover.** The private table holds a hash of every handed folder and every case. Each script compares what it reads, before it sends or shows it.
+- **Lost slots stop every step.** From step 6 on, each command first counts the lost slots of all handovers: runs without an output, and outputs whose judging is lost. Above two in any arm, it refuses. Only step 12 also counts the test of starting, because only that command gets its folder.
+- **`score.py` refuses** until steps 7 to 11 are done, and until each lost check of `investigate` has its replacement.
 - **Each script goes on after a stop.** Give the same command again.
 
 ## The clean start of the grader
@@ -68,29 +70,45 @@ Before the first grading, one harmless session shows what a session has in view.
 | `--codex-home` | The work stops before any grading, and the maintainer decides. `--accept-start` goes on |
 | No separate folder | The work goes on. Each record and the report say what was in view |
 
-After each session, the script reads the events and the host's own log. A grading that called any tool has failed.
+After each session, the script reads the events and the host's own log. A grading that called any tool has failed. An answer counts only if both can be read, and if the log holds our message.
 
 ## What counts as a try
 
 | What happened | A try? |
 |---|---|
 | A sound answer | It counts, and the grading is done |
-| An answer that breaks a rule, a tool call, no answer, or 15 minutes without an end | Yes. After the second one, the output is lost |
-| The host failed, or the script died before the session came to its end | No. The same command asks again |
+| An answer that breaks a rule, no answer, or 15 minutes without an end | Yes. After the second one, the output is lost |
+| A tool call, also when the host failed after it | Yes |
+| The host failed, or its events or its log do not show what the session did | No. The same command asks again |
+| The script died before the session came to its end | No. The same command asks again |
 | The script died, and the session still came to its end | The answer is checked and counts |
+
+**A miscount is no broken rule.** The prompts ask for at most 10 words in a quote and 40 in a statement. The script fails an answer only above 20 and 60, because a grader miscounts by a word and does it again in the retry. Each quote must still stand in the output, letter for letter.
+
+## What the check of author b's cases costs
+
+Every session counts against `--cap`, also each first look. The host reports the total of a conversation, so each message counts with what it added. If a cost is not certain, all the money that the session was allowed stays charged. That is everything that was left under the cap, so the maintainer then gives a higher one.
+
+## When files do not fit together
+
+Each judging session leaves a record, `NAME.N.json`, and its events, `NAME.N.events.jsonl`. A script refuses to go on if one of the two is missing, or if a number is missing between others. The lost file could hide a try and its money. So put it back from a copy. If there is none, the maintainer decides:
+
+- **The record is gone.** Copy another record of the same folder under the missing name. In the copy, set `session` to its number, and `answer` and `cost_usd` to `null`. Set `state` to `failed` if the events show an answer or a tool call, and otherwise to `outside`. The money that the session was allowed stays charged.
+- **The events are gone.** Put an empty file in their place. The record stands as it is.
+- **Both are gone.** Do both steps, with the state `failed`.
 
 ## Exit codes
 
 | Code | Meaning | What to do |
 |---|---|---|
 | 0 | Nothing is left to do | Go on with the next step |
-| 1 or 2 | Refused, before anything was started | Read the reason |
+| 1 or 2 | Refused. A session may have run before, and its record is kept | Read the reason |
 | 3 | `check_cases.py` found a fault, a draw cannot be made, or a file named `stop` asked the script to stop | Read the line. After a stop, give the command again |
 | 4 | The script broke. The screen names the kind of error and its place | Report the place |
 | 5 | `--most` or `--cap` is used up | Give the command again, with a new number |
 | 8 | Too much is lost: more than two slots of an arm, a share of the cases, or the check of a packet | The maintainer decides |
 | 9 | Two sessions in a row had trouble outside the work, or ran out of time | Look into it, then give the command again |
-| 10 | A session received something that is not ours | The maintainer decides |
+| 10 | A session received something that is not ours | The maintainer decides. The same command stops again without `--accept-start` |
 
 To stop `run_grades.py` or `run_checks.py`, write an empty file named `stop` into the folder that it fills: `grades`, `statements`, `investigate`, `checks/a` or `checks/b` in the keys folder.
 
@@ -100,15 +118,15 @@ Each of these options stands for a decision of the maintainer. An agent never ad
 
 | Option | The decision |
 |---|---|
-| `--allow-lost N` | Go on with up to N lost slots in an arm |
+| `--allow-lost N` | Go on with up to N lost slots in an arm. Every later command needs it too |
 | `--accept-start` | Go on although a session saw something that is not ours |
 | `--more-tries N` | Check the statements of a packet once more after two failures |
 | `--cap DOLLARS` | What the check of author b's cases may cost |
 | `--wrong-key a-3:claim:2` | A key proved wrong. The report then also gives the counts without that claim |
 | `--second check` | This was the second run for that skill, so "Repeat" becomes "keep that skill thin" |
-| `--replacement KEYS OUT` | A lost check of `investigate` was run once more, on a new case with its own folders. See below |
+| `--replaces KEYS OUT` | A lost check of `investigate` was run once more, on a new case with its own folders. See below |
 
-**The replacement of a lost check** needs its own cases folder, keys folder and output folder, as [the runner](../runner/README.md) says. Its case stands under the name of the lost one. Do step 8 with these folders, and add `--partial` to `make_handoff.py`. Then give the two folders to `score.py`. A failed check is never replaced. The two checks of a new case need a whole share, so put it among the other cases of its author for them.
+**The replacement of a lost check** needs its own cases folder, keys folder and output folder, as [the runner](../runner/README.md) says. Its case stands under the name of the lost one. Do step 8 with these folders, and add `--replaces KEYS OUT` to `make_handoff.py`, with the keys folder and the output folder of the first test. That command writes the replacement down in the first output folder, in `replaced-checks.json`, before anybody judges the new reply. `score.py` reads it there. A check gets one replacement. If that is lost too, the report says "unresolved, the maintainer decides". A failed check is never replaced. The two checks of a new case need a whole share, so put it among the other cases of its author for them.
 
 ## What the scripts cannot guarantee
 

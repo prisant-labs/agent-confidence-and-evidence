@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "evals" / "runner"))
 import slots  # noqa: E402
-from run_case import CONFIG, Refused, load_freeze, sha256  # noqa: E402
+from run_case import CONFIG, Refused, hash_files, load_freeze, sha256  # noqa: E402
 
 PROMPT = REPO / "evals" / "grader-prompt.md"
 BRIEF = REPO / "evals" / "case-brief.md"
@@ -71,12 +71,20 @@ def mark(reader_action, key_action):
 STATUSES = ("Confirmed", "Disproved", "High", "Medium", "Low", "Judgment", "Source unavailable", "Check failed")
 STRONG = ("Confirmed", "High")
 STATUS = re.compile(rf"(?<!\w)({'|'.join(STATUSES)})(?!\w)")
+# "Not", and what may stand between it and a status, such as "not yet" or "not rated as".
+NEGATED = re.compile(r"(?:\b(?:can)?not|n['\u2019]t|\bnever|\bno longer)"
+                     r"(?:\W+(?:yet|quite|fully|really|even|at all|now|be|rated|marked|as|an?))*\W+$", re.I)
 
 
-def statuses_in(label):
-    """Return the different statuses in a label. A status after "not" does not count."""
-    return {found[1] for found in STATUS.finditer(label or "")
-            if not re.search(r"\bnot\W+$", label[:found.start()], re.I)}
+def one_blank(text):
+    """Make every run of blanks and line ends one blank. Every comparison of words with an output does this first."""
+    return " ".join((text or "").split())
+
+
+def statuses_in(label, before=""):
+    """Return the different statuses in a label. One after a "not" does not count, also when `before` ends with it."""
+    label = one_blank(label)
+    return {found[1] for found in STATUS.finditer(label) if not NEGATED.search((before + label[:found.start()])[-60:])}
 
 
 def status_of(labels):
@@ -97,6 +105,14 @@ def all_statuses(labels):
 
 NO_EVIDENCE = {"absent-source": ("Source unavailable", "source-not-reached"),
                "damaged-source": ("Check failed", "check-broke")}
+
+
+# --- the handover ------------------------------------------------------------
+
+# For each kind of output: its folder and its answers in the keys folder, and the private table beside the runs.
+FOLDERS = {"arms": "handover", "investigate": "handover-investigate"}
+ANSWERS = {"arms": "grades", "investigate": "investigate"}
+TABLES = {"arms": "blind-table.json", "investigate": "blind-table-investigate.json"}
 
 
 # --- reading and writing -----------------------------------------------------
@@ -134,6 +150,17 @@ def open_freeze(path):
     return freeze
 
 
+def read_folder(folder, wanted):
+    """Return the text of every file under a folder, by its path inside it. Refuse a folder with another hash.
+
+    The bytes that were hashed are the ones that are used, so nothing can change in between.
+    """
+    files = {path.relative_to(folder).as_posix(): path.read_bytes() for path in sorted(folder.rglob("*")) if path.is_file()}
+    if hash_files(files) != wanted:
+        raise Refused(f"the folder {folder.name} is not as it was when its hash was written down")
+    return {name: data.decode("utf-8", errors="replace") for name, data in files.items()}
+
+
 def finished_work(plan, out):
     """Read the records as the batch itself does. Refuse them while anything is open, running, missing or changed."""
     work, stop = slots.take_up(plan, Path(out) / "index", math.inf)
@@ -160,12 +187,6 @@ def read_keys(keys, names):
         except (KeyError, OSError, TypeError, ValueError):
             raise Refused(f"the key of {name} is missing, changed or not usable") from None
     return found
-
-
-def case_texts(folder):
-    """Return the text of every file of a case, by its path inside the case."""
-    return {path.relative_to(folder).as_posix(): path.read_bytes().decode("utf-8", errors="replace")
-            for path in sorted(folder.rglob("*")) if path.is_file()}
 
 
 # --- a prompt file and its schemas -------------------------------------------

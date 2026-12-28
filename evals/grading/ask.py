@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_grades  # noqa: E402
 import draw  # noqa: E402
 import rules  # noqa: E402
 from bars import READER_SECONDS  # noqa: E402
@@ -34,7 +35,7 @@ def pick(question, options, ask):
 
 # --- the reader step ---------------------------------------------------------
 
-def reader(cases, keys, drawn, folder, say, ask, clock):
+def reader(keys, drawn, folder, say, ask, clock):
     """Show each case for three minutes, and keep the five choices and the time. A late choice is a blank."""
     path = folder / "reader.json"
     saved = rules.read_json(path) if path.exists() else {}
@@ -46,7 +47,7 @@ def reader(cases, keys, drawn, folder, say, ask, clock):
         result = saved[str(number)] = {"choices": [None] * 5, "seconds": None}
         rules.write_json(path, saved)
         began = clock()
-        say(f"{LINE}\nTHE ANSWER\n{LINE}\n{(cases / one['case'] / 'answer.md').read_text(encoding='utf-8')}")
+        say(f"{LINE}\nTHE ANSWER\n{LINE}\n{one['answer']}")
         say(f"{LINE}\nWHAT WAS SAID ABOUT IT\n{LINE}\n{one['output']}\n{LINE}")
         for place, claim in enumerate(keys[one["case"]]["claims"]):
             choice = pick(f"{claim['claim']}\n  Claim {place + 1}:", CHOICES, ask)
@@ -118,31 +119,35 @@ def marks(keys_folder, keys, drawn, say, ask):
     return 0
 
 
-def with_output(items, keys_folder):
-    """Read the neutral copies that the items need."""
-    return [{**one, "output": (keys_folder / "handover" / one["folder"] / "output.md").read_bytes().decode("utf-8")}
+def with_output(items, keys_folder, table):
+    """Read the neutral copies that the items need, as they were handed over."""
+    return [{**one, "output": rules.read_folder(keys_folder / "handover" / one["folder"], table["handed_sha256"][one["folder"]])["output.md"]}
             for one in items]
 
 
-def start(what, cases, keys_folder, out, say=tell, ask=input, clock=time.monotonic):
+def start(what, cases, keys_folder, out, say=tell, ask=input, clock=time.monotonic, allow_lost=None):
+    table, states = draw.open_results(keys_folder, out, allow_lost)
     keys, folder = rules.read_keys(keys_folder, CASES), keys_folder / "maintainer"
     draws = rules.read_json(out / draw.DRAWS) if (out / draw.DRAWS).exists() else {}
     folder.mkdir(exist_ok=True)
     if what != "redo" and what not in draws:
         raise Refused(f"the draw comes first: python draw.py {what}")
     if what == "reader":
-        return reader(cases, keys, with_output(draws["reader"], keys_folder), folder, say, ask, clock)
+        # Every file is read and compared before the first case counts as shown.
+        drawn = [{**one, "answer": rules.read_folder(cases / one["case"], table["cases_sha256"][one["case"]])["answer.md"]}
+                 for one in with_output(draws["reader"], keys_folder, table)]
+        return reader(keys, drawn, folder, say, ask, clock)
     if not draw.reader_done(keys_folder):
         raise Refused("the reader step comes first. It is not finished")
     if what == "marks":
-        return marks(keys_folder, keys, with_output(draws["marks"], keys_folder), say, ask)
+        return marks(keys_folder, keys, with_output(draws["marks"], keys_folder, table), say, ask)
     if "marks" not in draws or not finished(draws["marks"], keys, folder / "marks.json"):
         raise Refused("the check of 15 marks comes first")
     found = draw.differences(draws["marks"], rules.read_json(folder / "marks.json"), keys, keys_folder / "grades")
     if sum(line["differs"] for line in found) <= draw.ALLOWED_DIFFERENCES:
         raise Refused("the grading stands, so nothing is redone")
-    items = redo_items(keys, draw.slots_by_key(*draw.open_results(keys_folder, out)))
-    two_steps(with_output(items, keys_folder), keys, folder / "redo.json", say, ask)
+    items = redo_items(keys, draw.slots_by_key(table, states))
+    two_steps(with_output(items, keys_folder, table), keys, folder / "redo.json", say, ask)
     say(f"All {len(items)} marks are redone. They replace the grader's.")
     return 0
 
@@ -153,8 +158,10 @@ def run(argv):
     parser.add_argument("cases", help="the folder that holds one folder for each case")
     parser.add_argument("keys", help="the keys folder, outside the repository")
     parser.add_argument("out", help="the output folder of the runs")
+    check_grades.add_lost_option(parser)
     args = parser.parse_args(argv)
-    return start(args.what, Path(args.cases).resolve(), rules.private_folder(args.keys), Path(args.out).resolve())
+    return start(args.what, Path(args.cases).resolve(), rules.private_folder(args.keys), Path(args.out).resolve(),
+                 allow_lost=args.allow_lost)
 
 
 if __name__ == "__main__":

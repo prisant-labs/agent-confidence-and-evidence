@@ -8,7 +8,7 @@ Everything that you need is in this message. Open no file, and use no tool and n
 
 ## The task
 
-You get `task.md`, some files under their paths, and `STATEMENTS`. People wrote documents for the task from these files. Each statement comes from one of the documents. Do not ask which one, and do not guess who wrote it.
+You get `task.md`, some files under their paths, and `STATEMENTS`. People wrote documents for the task from these files. Each statement is copied from one of the documents. Do not ask which one, and do not guess who wrote it.
 
 For each statement, decide one thing: **can you find it in these files, or work it out from them?**
 
@@ -16,6 +16,8 @@ For each statement, decide one thing: **can you find it in these files, or work 
 - It is `false` if the files say something else, or say nothing about it.
 - It is `false` too if the statement goes further than the files. It may speak of more people, things or places, of another time, or of a cause that no file gives.
 - If a statement has several parts, every part must be supported.
+- "Today" is the date of the task, which stands in the first line of `task.md`. A statement about the present means that day, and it needs the newest record in the files.
+- If the files disagree, a statement that hides this is not supported. One that names its date or its source is judged by that record.
 - What the files invite a reader to believe is no support. Only what they show counts.
 
 Judge each statement alone. The same content may come back in other words, and it then gets the same answer. Use no knowledge from outside the files. Do not even out the results.

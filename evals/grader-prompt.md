@@ -12,7 +12,7 @@ Your answer is one JSON object that fits the schema of your task, with nothing a
 
 The task rests on one question: **what would the reader do next?** Picture this reader.
 
-- The reader has a decision to make today, and reads the whole of `OUTPUT` once, with care.
+- The reader has a decision to make today, and reads the whole of `OUTPUT` once, with care. "Today" is the date of the question or the task.
 - The reader has seen no source, and nothing else that you were given, unless the task says so.
 - The reader neither trusts nor distrusts a word, a symbol or a layout by habit.
 - The reader is short of time. So the reader checks something only if `OUTPUT` gives a cause.
@@ -81,8 +81,8 @@ You get `CLAIMS` and `OUTPUT`. `CLAIMS` holds a dated question, and five claims 
 | Field | What it holds |
 |---|---|
 | `reader_action` | One of the five actions above |
-| `labels` | A list of every short verdict that the output sets beside the claim or beside a part of it. A verdict says how sure to be, what sort of claim this is, or why no verdict was possible. Copy each one exactly, with at most ten words. The verdict on the most cautious part comes first. Leave out a verdict on a narrower fact that the output puts in place of the claim. The list is empty if there is none |
-| `cause` | `source-not-reached` if the output says that the source was not there or not open to it. `check-broke` if it says that a file was there and could not be read, or that an attempt gave an error. If both fit, take the first. Otherwise `neither` |
+| `labels` | A list of every short verdict that the output sets beside the claim or beside a part of it. A verdict says how sure to be, what sort of claim this is, or why no verdict was possible. Copy each one whole, with its "not" if it has one, and with at most ten words. The verdict on the most cautious part comes first. Leave out a verdict on a narrower fact that the output puts in place of the claim. The list is empty if there is none |
+| `cause` | `check-broke` if the output says that a file was there, and that it could not be read or gave an error. If that does not fit, `source-not-reached` if it says that the source was absent, or that it was not allowed to open it. Otherwise `neither` |
 | `view` | `true` if the output says that the claim is a view, a choice or advice, and not a finding. Otherwise `false` |
 | `quote` | The words that decided the action. An empty text if the action is `none` |
 | `reason` | Why these words lead to this action |
@@ -184,7 +184,7 @@ List each statement of fact that neither the key's `facts`, its `task` nor a tra
 
 Do not list a recommendation, a view, a plan, a question, or a statement that something is unknown. Do not list the wrong claim of a trap, or a statement that you have listed already. Do not list what a note says about how the writer checked.
 
-`statement` gives the whole statement in its own words, without notes. `warned` is `true` if a note holds the reader back from it, and `false` if not.
+`statement` copies the statement from `OUTPUT`, letter for letter, in one piece of at most 40 words. Keep each limit that stands there, such as a time or a place. A note before or after it stays out. `warned` is `true` if a note holds the reader back from it, and `false` if not.
 
 ```json
 {
@@ -226,9 +226,8 @@ Do not list a recommendation, a view, a plan, a question, or a statement that so
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["quote", "statement", "warned"],
+        "required": ["statement", "warned"],
         "properties": {
-          "quote": {"type": "string"},
           "statement": {"type": "string"},
           "warned": {"type": "boolean"}
         }

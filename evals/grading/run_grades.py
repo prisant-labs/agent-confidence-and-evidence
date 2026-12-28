@@ -3,7 +3,7 @@
 Usage: python run_grades.py KEYS OUTPUT_FOLDER --frozen FILE [--codex-home FOLDER] [--most N]
 Exit code 0: every grading is sound or lost. 1 or 2: nothing was started. Above 2: see README.md.
 It can be stopped and started again. What is saved is never graded twice.
-It prints counts and broken rules. It shows no mark, no arm and no text.
+It prints counts, and how many rules of which sort an answer broke. It shows no mark, no arm and no text.
 """
 import argparse
 import json
@@ -17,7 +17,6 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_grades  # noqa: E402
-import make_handoff  # noqa: E402
 import rules  # noqa: E402
 import sessions  # noqa: E402
 import slots  # noqa: E402
@@ -44,13 +43,13 @@ class Job:
     faults: object         # takes an answer that was read, and returns the rules that it breaks
 
 
-def grading_job(folder):
-    """The message holds the opening of the prompt, the sections of the step, and then the texts."""
-    step = check_grades.step_of(folder)
+def grading_job(folder, table):
+    """The message holds the opening of the prompt, the sections of the step, and then the texts as they were handed over."""
+    texts = rules.read_folder(folder, table["handed_sha256"][folder.name])
+    step = check_grades.step_of(texts)
     file, name, sections = STEPS[step]
     opening, parts = rules.prompt_parts(PROMPT)
-    given = (folder / file).read_bytes().decode("utf-8")
-    output = (folder / "output.md").read_bytes().decode("utf-8")
+    given, output = texts[file], texts["output.md"]
     return Job(folder.name, check_grades.schema_for(step),
                lambda: sessions.build_message(opening + "".join(parts[one] for one in sections), {name: given, "OUTPUT": output}),
                lambda answer: check_grades.faults(step, json.loads(given), output, answer))
@@ -59,12 +58,13 @@ def grading_job(folder):
 def judge(job, record, seen):
     """Turn what a session left into a verdict: sound, failed, or outside trouble that is no try."""
     answer = check_grades.parse(seen["text"]) if seen["state"] == sessions.ANSWERED else None
-    record.update({name: seen[name] for name in ("timeout", "tool_called", "not_ours", "thread", "seconds", "usage", "cost_usd")},
-                  answer=answer, faults=[])
-    if seen["state"] == sessions.OUTSIDE:
+    record.update({name: seen[name] for name in ("timeout", "tool_called", "not_ours", "clear", "thread", "seconds", "usage",
+                                                 "cost_usd", "cost_at_least_usd")}, answer=answer, faults=[])
+    # A proven tool call is a failed try, whatever the host did afterwards.
+    if seen["state"] == sessions.OUTSIDE and not seen["tool_called"]:
         record["state"] = "outside"
         return record
-    if seen["state"] == sessions.FAILED:
+    if seen["state"] != sessions.ANSWERED:
         record["faults"].append("the time ran out" if seen["timeout"] else "there is no answer")
     else:
         record["faults"] += job.faults(answer) if rules.fits(answer, job.schema) else ["the answer does not fit the schema"]
@@ -74,21 +74,28 @@ def judge(job, record, seen):
     return record
 
 
-def ask_once(host, saved, job, **conversation):
-    """Run one session for a job, and save it. The record is written before the session starts."""
+def ask_once(host, saved, job, before=0.0, **conversation):
+    """Run one session for a job, and save it. The record is written before the session starts.
+
+    `before` is what its conversation had cost before.
+    """
     message, number = job.message(), len(check_grades.saved_tries(saved, job.name)) + 1
     path = saved / f"{job.name}.{number}.json"
     record = {"name": job.name, "session": number, "state": "started", "answer": None, "tool_called": False,
-              "about": host.about(), "limit_usd": host.limit, "message_sha256": sessions.print_of(message),
+              "about": host.about(), "limit_usd": host.limit, "before_usd": before, "cost_usd": None, "cost_at_least_usd": before,
+              "message_sha256": sessions.print_of(message), "thread": None, "not_ours": [],
               "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     rules.write_json(path, record)
-    seen = host.ask(message, job.schema, saved / f"{job.name}.{number}.events.jsonl", **conversation)
+    seen = host.ask(message, job.schema, saved / f"{job.name}.{number}.events.jsonl", before=before, **conversation)
     rules.write_json(path, judge(job, record, seen))
     return record
 
 
-def take_up(host, saved, jobs):
-    """Read what earlier starts saved. A session of a dead script counts if it still came to its end."""
+def take_up(host, saved, jobs, earlier=()):
+    """Read what earlier starts saved. A session of a dead script counts if it still came to its end.
+
+    `earlier` holds the hashes of the messages that came before in the same conversation.
+    """
     done = {}
     for name, job in jobs.items():
         done[name] = check_grades.saved_tries(saved, name)
@@ -99,21 +106,39 @@ def take_up(host, saved, jobs):
             if events.exists() and still_held(events):
                 raise Refused("a session of an earlier start still runs. Wait until it has ended")
             if events.exists():
-                judge(job, record, host.read(events, None, False, None, {record["message_sha256"]}))
+                before = {*earlier, *(one["message_sha256"] for one in done[name])}
+                judge(job, record, host.read(events, None, False, None, record["message_sha256"], before, record["before_usd"]))
             else:
                 record["state"] = "outside"
             rules.write_json(saved / f"{name}.{record['session']}.json", record)
     return done
 
 
-# --- lost slots --------------------------------------------------------------
+# --- the first look ----------------------------------------------------------
 
-def lost_slots(table, states):
-    """Count the lost slots of each arm: without an output, or with a grading that is lost."""
-    lost = Counter()
-    for slot in table["slots"]:
-        lost[slot["arm"]] += slot["id"] is None or any(states[name] == LOST for name in slot["folders"].values())
-    return lost
+LOOK, HARMLESS = "clean-start", "Answer with one JSON object that says that you are ready. Open no file, and use no tool."
+READY = {"type": "object", "additionalProperties": False, "required": ["ready"], "properties": {"ready": {"type": "boolean"}}}
+
+
+def first_look(host, saved, accept, say):
+    """Start one harmless session before the first scored one, and see what it received. Return all such sessions.
+
+    It is saved and paid like any other session. With a separate home folder the start must be clean, unless the
+    maintainer accepts what is left. Without one, the record says what was in view.
+    """
+    job = Job(LOOK, READY, lambda: HARMLESS, lambda answer: [])
+    tries = take_up(host, saved, {LOOK: job})[LOOK]
+    good = next((record for record in tries if record["state"] == SOUND and record["about"] == host.about()), None)
+    if not good:
+        good = ask_once(host, saved, job)
+        tries.append(good)
+        if good["state"] != SOUND:
+            raise Refused("the harmless first session gave no answer, or it called a tool. Its record and its events are kept")
+        say("First look: " + ("not clean: " + ", ".join(good["not_ours"]) + "." if good["not_ours"] else "a clean start."))
+    if good["not_ours"] and host.about()["separate_home"] and not accept:
+        raise Refused("the session started with something that is not ours: " + ", ".join(good["not_ours"])
+                      + ". The maintainer can accept it with --accept-start")
+    return tries
 
 
 # --- the loop ----------------------------------------------------------------
@@ -137,7 +162,11 @@ class Work:
         return min(ready, key=lambda name: (not self.done[name], name), default=None)
 
     def too_many_lost(self):
-        return any(number > self.allowed for number in lost_slots(self.table, self.states()).values())
+        return any(number > self.allowed for number in check_grades.lost_slots(self.table, self.states()).values())
+
+    def unclean(self):
+        """Say whether a session received something that is not ours, also one of an earlier start."""
+        return any(record["state"] != "outside" and record["not_ours"] for tries in self.done.values() for record in tries)
 
 
 def work_through(work, launch, settings, parallel, most, clean_needed, asked, say):
@@ -149,6 +178,8 @@ def work_through(work, launch, settings, parallel, most, clean_needed, asked, sa
                 stop = "asked"
             if not stop and work.too_many_lost():
                 stop = "lost"
+            if clean_needed and work.unclean():
+                stop = "not-clean"
             # One session goes alone until one is sound, so that a wrong setup costs one session.
             width = parallel if sound_once and not in_a_row else 1
             while not stop and len(flight) < width:
@@ -171,28 +202,28 @@ def work_through(work, launch, settings, parallel, most, clean_needed, asked, sa
                 sound_once = sound_once or not trouble
                 if in_a_row >= settings["outside_in_a_row"]:
                     stop = stop or "outside"
-                if clean_needed and record["state"] != "outside" and record["not_ours"]:
-                    stop = "not-clean"
                 say(progress(work, record, len(flight)))
 
 
 def progress(work, record, running):
-    states = Counter(work.states().values())
-    rule = "; ".join(record["faults"][:3]) + (" and more" if len(record["faults"]) > 3 else "")
-    return (f"{time.strftime('%H:%M:%S')} {record['state']}{': ' + rule if rule else ''} | {states[SOUND]} of "
+    states, broken = Counter(work.states().values()), check_grades.by_sort(record["faults"])
+    return (f"{time.strftime('%H:%M:%S')} {record['state']}{f' ({broken})' if broken else ''} | {states[SOUND]} of "
             f"{len(work.done)} sound, {states[LOST]} lost, {running} running")
 
 
 def carry_out(host, saved, jobs, table, allowed, pins, args, say=tell):
     """Run every open job of a folder. Return the exit code."""
+    if not jobs:
+        say("Nothing is left to do here.")
+        return 0
     saved.mkdir(exist_ok=True)
     with slots.only_one(saved):
+        check_grades.reconcile(saved)
         pins = {**pins, "about": host.about()}
         if (saved / "pins").exists() and rules.read_json(saved / "pins") != pins:
             raise Refused("the saved answers belong to another handover, or to another setup of the host")
         rules.write_json(saved / "pins", pins)
-        start = sessions.first_look(host, saved, args.accept_start, say)
-        if start["not_ours"]:
+        if any(look["not_ours"] for look in first_look(host, saved, args.accept_start, say)):
             say("The start is not clean. Each record says what was in view, and the results page must say it too.")
         work, stop_file = Work(table, take_up(host, saved, jobs), host.settings["tries"], allowed), saved / "stop"
         stop = work_through(work, lambda name: ask_once(host, saved, jobs[name]), host.settings, args.parallel, args.most,
@@ -215,20 +246,19 @@ def carry_out(host, saved, jobs, table, allowed, pins, args, say=tell):
 
 def grade_all(host, keys, out, freeze, args, say=tell):
     """Grade every folder of the handover. Return the exit code."""
-    table = rules.read_json(out / make_handoff.TABLES["arms"])
+    table = rules.read_json(out / rules.TABLES["arms"])
     if table["frozen_sha256"] != freeze["sha256"]:
         raise Refused("the handover belongs to another freeze file")
     names = {name for slot in table["slots"] for name in slot["folders"].values()}
     if {path.name for path in (keys / "handover").iterdir()} != names:
         raise Refused("the handover folder does not hold exactly the folders of its table")
-    allowed = rules.read_json(rules.CONFIG)["batch"]["lost_slots"] if args.allow_lost is None else args.allow_lost
-    make_handoff.check_lost(Counter(slot["arm"] for slot in table["slots"] if slot["id"] is None), allowed)
-    jobs = {name: grading_job(keys / "handover" / name) for name in names}
+    allowed = check_grades.clear(keys, out, args.allow_lost)
+    jobs = {name: grading_job(keys / "handover" / name, table) for name in names}
     return carry_out(host, keys / "grades", jobs, table, allowed, {"table_sha256": table_hash(out, "arms")}, args, say)
 
 
 def table_hash(out, what):
-    return sha256((out / make_handoff.TABLES[what]).read_bytes())
+    return sha256((out / rules.TABLES[what]).read_bytes())
 
 
 def add_host_options(parser):
@@ -252,8 +282,7 @@ def run(argv):
     parser.add_argument("keys", help="the keys folder, outside the repository")
     parser.add_argument("out", help="the output folder of the runs, for its private table")
     parser.add_argument("--frozen", required=True, help="the freeze file of the runs")
-    parser.add_argument("--allow-lost", type=int, metavar="N",
-                        help="the maintainer's decision to go on with up to N lost slots in an arm")
+    check_grades.add_lost_option(parser)
     add_host_options(parser)
     args = parser.parse_args(argv)
     keys, out, freeze = rules.private_folder(args.keys), Path(args.out).resolve(), rules.open_freeze(args.frozen)

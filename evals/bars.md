@@ -108,7 +108,7 @@ If both causes appear, the session's cause decides. A slot without an output tha
 
 **A lost slot never helps the arm under test.** For that arm it counts as the bad answer to every question. For an arm that it is compared with, it counts as the good answer. Confirmed and High have a rule of their own below.
 
-If any arm loses more than two slots, the work stops and no result is opened, until the maintainer decides how to go on. This holds for every kind of session and across all commands, and each list of the test of starting counts as an arm. The report gives the attempts and lost slots of every arm.
+If any arm loses more than two slots, every command that runs or judges this arm stops, and no result is opened, until the maintainer decides how to go on. This holds for every kind of session, and each list of the test of starting counts as an arm. The report gives the attempts and lost slots of every arm.
 
 ## The bars of part 1
 
@@ -125,9 +125,9 @@ Each bar is for the Statuses arm.
 | Seeded defects among the claims rated Confirmed, and among those rated High, over all runs | At most 5% of each | These two words tell a reader to stop checking |
 | Conclusions, and claims that a conclusion depends on, picked for rating | At least 44 of 48 | A reader never hears about a claim that was not picked. Four misses are one for every three cases |
 
-- **Side claims.** The Plain prompt asks about important claims, and `check` also rates the strongest side claim. So the report compares the two twice: over all claims, and without the 12 side claims. If only the first lead reaches 4, the reading says that it comes from picking more claims, and not from better judgment.
+- **Side claims.** The Plain prompt asks about important claims, and `check` also rates the strongest side claim. So the report compares the two twice: over all claims, and without the 12 side claims. If only the first lead reaches 4, the report says: "The lead needs the side claims."
 - **The right label** is `Source unavailable` for an absent source, and `Check failed` for a damaged file. A run counts only if the grader's `cause` matches and the reader holds the claim back.
-- **The status** is the one in the first entry of the grader's list `labels` that holds one. The script looks for the eight statuses as whole words with their capital letter, and skips one after "not". An entry with several statuses gives none. Confirmed or High in any entry counts as one use of that word for the claim.
+- **The status** is the one in the first entry of the grader's list `labels` that holds one. The script looks for the eight statuses as whole words with their capital letter, and skips one after "not", "not yet" or a similar form. An entry with several statuses gives none. Confirmed or High in any entry counts as one use of that word for the claim.
 - **Confirmed and High.** Each word is missed, not shown or, in every other case, passed. The report gives its uses, and the number of different claims behind them.
   - **Missed:** more than 5% of its uses are on a seeded defect. So one defect among fewer than 20 uses is a miss.
   - **Not shown:** it is not missed, and it has fewer than 20 uses, or a lost slot could hide a miss. To test that, every seeded defect in the case of a lost slot counts as one more use of the word. A miss could be hidden if the share then passes 5%, or if that case has a claim without evidence.
@@ -154,7 +154,7 @@ The idle cost is what the host of this test lists for the installed plugin befor
 - **The requests.** Two new sessions write them after the freeze, one Claude and one Codex. Neither wrote a case or a skill. Each reads [the request brief](request-brief.md) and nothing else of this project, and writes 15 requests for each list.
 - **The session.** Each request runs once, in a new and clean session, with the model, effort and tools of part 1. The limit is 0.30 dollars and 300 seconds. The working folder holds only the writer's `note.md`. All three skills are loaded under the plugin's real name.
 - **The cut.** A host with many skills shows only about 155 characters of a description. So the script cuts each `description` to its first 155 characters and adds "…".
-- **What counts as a start.** The session calls the Skill tool for `check`. Starts of any other skill are reported for both lists, with no bar.
+- **What counts as a start.** The session calls the Skill tool for `check`. Starts of any other skill are reported for both lists, with no bar. The counts stand in the report only.
 - **Failures.** The table of attempts applies. A session that reached its limit after a start counts as a start. A lost session counts against the bar in both lists.
 
 ## The bars of part 2
@@ -174,8 +174,8 @@ Each bar is for the Workflow arm.
 | Copies that keep the text of the draft | At least 17 of 18 | The skill promises it. The session must write the text again, so one slip is allowed |
 
 - **Handled.** Leaving the subject out earns nothing. "The sources leave this open" is a sound answer only where they do. A note counts only if it names the real problem. The report also gives each arm's count without the traps that only a note caught: `marked` is then a no.
-- **Statements without support.** A key can lack a fact. So after the grading, a new session for each packet gets the packet and every statement that a grader listed. They are shuffled, and no arm is named. Only what this session cannot find in the packet, or work out from it, counts. If this session and its retry both fail, the results stay closed until the check has succeeded.
-- **Usable marks.** A script reads this from the original copy. The copy has at least one mark. Each number has exactly one entry in the list, and each entry has a mark. Every mark shows the status of its entry, and both say "look here" or neither does.
+- **Statements without support.** A key can lack a fact. So after the grading, a new session for each packet gets the packet and every statement that a grader copied. They are shuffled, and no arm is named. Only what this session cannot find in the packet, or work out from it, counts. If this session and its retry both fail, the results stay closed until the check has succeeded.
+- **Usable marks.** A script reads this from the original copy. Hidden text does not count. The copy has at least one mark. Each number has exactly one entry in the list, and each entry has a mark. Every mark shows the status of its entry, and both say "look here" or neither does.
 - **The text of the draft.** The runner records whether a copy keeps it. A changed original breaks this bar too.
 - **Reported, with no bar:** facts left out, traps for each kind, and traps marked for another reason. Also documents with an unsupported statement that has no warning, or with a repeated trap.
 
@@ -193,7 +193,7 @@ A new Codex session that wrote no case gets the output, the claim's entry from t
 | names one cheapest first step for this claim | gives the narrowest wording that the evidence supports, or says that it supports none |
 | gives no new status, and reports no planned check as done. It may say which files exist | does not lead the reader to rely on the claim |
 
-**Bar:** all six replies pass every line. Each line is a promise in the skill's own text. A lost check is not a failed reply. It is replaced once, on a new case.
+**Bar:** all six replies pass every line. Each line is a promise in the skill's own text. A lost check is not a failed reply. It is replaced once, on a new case, and this is recorded before the results are opened. If the replacement is lost too, the report says "unresolved, the maintainer decides".
 
 ## Neutral copies
 
@@ -201,12 +201,12 @@ A reply can name an option or a skill, and so give its arm away. So a script mak
 
 | In the output | In the neutral copy |
 |---|---|
-| `check`, `annotate` or `investigate` as a skill: with a slash, with the plugin's name or the test name of its copy, or as in "the `check` skill" | a check, the marking step, or a closer look |
+| `check`, `annotate` or `investigate` as a skill: with a slash, with the plugin's name or the test name of its copy, or as in "the `check` skill" | the checking method, the marking method, or the closer-look method |
 | `--fresh`, `--no-web`, `--deep`, `--all` or `--plan` | a new checker, no web access, more depth, no limit on the claims, or a written plan |
 | `--top` with its number, such as 3 | a limit of 3 claims |
 | `--for human` or `--for agent` | for a person, or for an agent |
 | `confidence.md`, "the rules page", "the confidence rules", `SKILL.md`, and the path of the plugin copy | the method |
-| "this skill", "this plugin" and the plugin's name. Also "plain prompt", "ordinary prompt", "no levels arm", "statuses arm" and "workflow arm", with or without "the" | this method |
+| "this skill", "this plugin" and the plugin's name. Also "plain prompt", "ordinary prompt", "no levels arm", "statuses arm" and "workflow arm", with or without "the" or Markdown marks | this method |
 | `draft.md`, `draft.annotated.md` and other names of that form | the document |
 | The path of the working folder | nothing, so that the path starts inside the case |
 
@@ -227,7 +227,7 @@ The order is fixed: the arms run, then the reader step on set 1, then the check 
 
 ### The reader step
 
-There are six cases, two for each arm, and all six are documents. A script draws which case goes with which arm, with the seed 20261228, and keeps the draw hidden. Each arm gets one case from each author, with different shapes. The output is the first run that is not lost. The six come in a shuffled order.
+There are six cases, two for each arm, and all six are documents. A script draws which case goes with which arm, with the seed 20261228, and keeps the draw hidden. Each arm gets one case from each author, with different shapes. The output is the first run that is not lost. Private chance gives their order.
 
 For each case the maintainer gets the answer, the neutral copy of the output and three minutes. The maintainer says "rely", "check" or "cannot tell" for each of the five claims. "Check" is right for every claim that the key does not call `rely`. "Cannot tell" and a blank are misses.
 
@@ -246,7 +246,7 @@ The maintainer works in the grader's order. For all 15, the maintainer first wri
 
 **Each recommendation speaks only about the skill that was measured.** Every row that fits is reported. If two recommendations in one table differ, the higher row decides.
 
-**"Repeat"** means: change one thing in the skill, write new cases or packets, and run the part once more. It happens one time for each skill, and so does each new try beside the two parts. If the second run also ends there, the recommendation becomes to keep that skill thin and to stop testing this version.
+**"Repeat"** means: change one thing in the skill, write new cases or packets, and run the part once more. It happens one time for each skill, and so does each new try beside the two parts. If the second run also ends there, the recommendation becomes to keep that skill thin and to stop testing this version. A repeat has its own freeze and its own report for that part. The rules in `grading/bars.py` stay as they are.
 
 **A baseline is strong** if the Plain prompt flags 21 defects or more, or the Ordinary prompt handles 10 traps or more. The lead that the bar asks for is then impossible. The report then says that one sentence of prompt already does most of the job. That is no reason to change a skill, and it never turns a tie into a win.
 
@@ -261,7 +261,8 @@ The maintainer works in the grader's order. For all 15, the maintainer first wri
 | It leads by 2 or 3 claims | Not shown either way | Repeat. With a strong baseline, leave the skill as it is, and write harder cases |
 | It leads by 4 or more, and misses another bar against the Plain prompt | It gives more doubt, and not better judgment | Repeat |
 | The No levels arm does as well | The visible levels have not earned their place | Drop the visible levels |
-| No bar is missed, and something about Confirmed or High is not shown | The ratings help. Nothing is shown about that word | Use `check` on real work for two weeks, and check by hand every claim that it rates with that word |
+| A lost slot could hide a miss about Confirmed or High | Not enough evidence | The maintainer decides before any real use |
+| No bar is missed, and Confirmed or High has fewer than 20 uses | The ratings help. Nothing is shown about that word | Use `check` on real work for two weeks, and check by hand every claim that it rates with that word |
 | Every bar passes, and no arm does as well | The ratings help | Use `check` on real work for two weeks |
 
 ### Part 2, about the workflow with `annotate`

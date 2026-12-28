@@ -55,8 +55,8 @@ def pass_is_a_pass(root):
     expect((mine["labelled"].runs, mine["picked"].items, mine["approved"].items) == (24, 48, 24), mine)
     expect(all((w.uses, w.bad, w.claims) == (36, 0, 12) for w in mine["words"].values()), mine["words"])
     # All eight defects that Plain does not flag support a conclusion or are one: 22 against 14 without the side claims.
-    expect((reading.rows, reading.lead, reading.single_lead, reading.second_lead, reading.strong_baseline, reading.from_picking)
-           == ((6,), 8, 24, 8, False, False), reading)
+    expect((reading.rows, reading.lead, reading.single_lead, reading.second_lead, reading.strong_baseline, reading.needs_side)
+           == ((7,), 8, 24, 8, False, False), reading)
     # 12 traps against 8, and 36 single runs against 24. A note caught six of the 12, so without them it is 6 against 8.
     found, all_bars, reading = read_2(clean_pass())
     expect({one.state for one in all_bars} == {PASSED} and len(all_bars) == 9, all_bars)
@@ -150,7 +150,7 @@ def strong_words(root):
     first = [item for item in ACCURATE if set_of(item.case) == 1]
     side_a, side_b = (next(d for d in SEEDED if d.case == case) for case in ("a-1", "b-1"))
     # Six claims in three runs are 18 uses. One defect more, in the second label of one run, makes 1 of 19.
-    expect(high_and_rows(with_high(first[:6])) == ((NOT_SHOWN, 0, 18), (5,)), "0 of 18")
+    expect(high_and_rows(with_high(first[:6])) == ((NOT_SHOWN, 0, 18), (6,)), "0 of 18")
     expect(high_and_rows(with_high(first[:6], [side_a])) == ((MISSED, 1, 19), (0,)), "1 of 19")
     # Four accurate claims of a-1 and four of b-1 in three runs are 24, and one run on each side claim makes 2 of 26.
     runs = with_high([item for item in first if item.case in ("a-1", "b-1")], [side_a, side_b])
@@ -162,8 +162,26 @@ def strong_words(root):
     runs = clean_pass()
     runs["statuses"]["a-2", 1] = None
     expect(high_and_rows(runs) == ((NOT_SHOWN, 0, 35), (5,)), high_and_rows(runs))
+    # Few uses and a lost slot are two rows, and the lost slot decides.
+    runs = with_high(first[:6])
+    runs["statuses"]["a-2", 1] = None
+    expect(high_and_rows(runs)[1] == (5, 6), high_and_rows(runs))
     # 1 of 20 is exactly 5%, so it is no miss.
     expect(not bars.above_5_percent(1, 20) and bars.above_5_percent(1, 19) and not bars.above_5_percent(0, 0), "the edge")
+
+
+def a_lost_veto_gives_no_permission(root):
+    """One claim without evidence is rated High in one run, and that alone asks for a repeat. The loss of that run must not
+    lead to real use: 23 right labels are left, every other bar passes, and only the maintainer can decide."""
+    runs = clean_pass()
+    vary(runs, "statuses", NO_PROOF[:1], [1], labels=["High"])
+    expect(read_1(runs)[2].rows == (0,), read_1(runs)[2])
+    runs["statuses"][NO_PROOF[0].case, 1] = None
+    found, all_bars, reading = read_1(runs)
+    expect((found["statuses"]["labelled"].runs, missed(all_bars), reading.rows) == (23, [], (5,)), reading)
+    _, meaning, advice = bars.page_table(bars.TABLE_1)[reading.decides]
+    expect((meaning, advice) == ("Not enough evidence", "The maintainer decides before any real use"), advice)
+    expect(bars.second_release(reading.decides, 5, (), True).startswith("The maintainer decides"), "the second release")
 
 
 def strong_word_without_evidence(root):
@@ -188,7 +206,7 @@ def strong_word_without_evidence(root):
 
 # --- the comparisons ---------------------------------------------------------
 
-def a_lead_can_come_from_picking(root):
+def a_lead_can_need_the_side_claims(root):
     """20 against 18 flags on central claims. Statuses also flags both side defects, so it leads by 22 to 18."""
     runs = perfect_runs()
     side = [item for item in SEEDED if item.role == "side"]
@@ -198,9 +216,10 @@ def a_lead_can_come_from_picking(root):
     unflag(runs, "no-levels", 6)
     found, all_bars, reading = read_1(runs)
     expect((found["statuses"]["flagged"].items, found["plain"]["flagged"].items) == (22, 18), found["plain"]["flagged"])
-    expect((reading.lead, reading.second_lead, reading.from_picking) == (4, 2, True) and reading.rows == (6,), reading)
+    expect((reading.lead, reading.second_lead, reading.needs_side) == (4, 2, True) and reading.rows == (7,), reading)
     text = "\n".join(score.lead_lines(reading, "the Statuses arm", "the Plain prompt", 2))
-    expect("comes from picking more claims, and not from better judgment" in text, text)
+    # Both arms can rate all 60 claims and still show this, so the report names no cause.
+    expect("Without the side claims the lead is +2. The lead needs the side claims." in text and "judgment" not in text, text)
 
 
 def two_leads_can_differ(root):
@@ -213,7 +232,7 @@ def two_leads_can_differ(root):
     found, all_bars, reading = read_1(runs)
     expect((found["statuses"]["flagged"].items, found["statuses"]["flagged"].runs) == (20, 40), found["statuses"]["flagged"])
     expect((found["plain"]["flagged"].items, found["plain"]["flagged"].runs) == (16, 56), found["plain"]["flagged"])
-    expect(reading.rows == (6,) and missed(all_bars) == [] and (reading.lead, reading.single_lead) == (4, -16), (reading, all_bars))
+    expect(reading.rows == (7,) and missed(all_bars) == [] and (reading.lead, reading.single_lead) == (4, -16), (reading, all_bars))
     text = "\n".join(score.lead_lines(reading, "the Statuses arm", "the Plain prompt", 2))
     expect("By majority, the Statuses arm leads: +4. Over single runs, the Plain prompt leads: -16." in text, text)
 
@@ -340,7 +359,7 @@ def lost_slot_of_the_tested_arm(root):
     vary(runs, "statuses", [edge], [3], named=False)
     found, _, reading = read_1(runs)
     # 19 flags in three runs and one in two are 59 single runs.
-    expect((found["statuses"]["flagged"].items, found["statuses"]["flagged"].runs) == (20, 59) and reading.rows == (6,), reading)
+    expect((found["statuses"]["flagged"].items, found["statuses"]["flagged"].runs) == (20, 59) and reading.rows == (7,), reading)
     runs["statuses"][edge.case, 1] = None
     found, _, reading = read_1(runs)
     count, of_case = found["statuses"]["flagged"], [item for item in SEEDED if item.case == edge.case]
@@ -367,7 +386,7 @@ def lost_slot_of_a_compared_arm(root):
     edge = IN_TURN[7]
     vary(runs, "plain", [edge], [1], named=True)
     found, _, reading = read_1(runs)
-    expect((found["plain"]["flagged"].items, reading.lead, reading.rows) == (16, 4, (6,)), reading)
+    expect((found["plain"]["flagged"].items, reading.lead, reading.rows) == (16, 4, (7,)), reading)
     runs["plain"][edge.case, 2] = None
     found, _, reading = read_1(runs)
     expect((found["plain"]["flagged"].items, reading.lead, reading.rows) == (17, 3, (2,)), reading)
@@ -376,7 +395,7 @@ def lost_slot_of_a_compared_arm(root):
     unflag(runs, "plain", 8)
     edge = unflag(runs, "no-levels", 2)[1]
     vary(runs, "no-levels", [edge], [1], named=True)
-    expect(read_1(runs)[2].rows == (6,), read_1(runs)[2])
+    expect(read_1(runs)[2].rows == (7,), read_1(runs)[2])
     runs["no-levels"][edge.case, 2] = None
     expect(read_1(runs)[2].rows == (4,), read_1(runs)[2])
     # A lost Ordinary document handles its traps, and has no unsupported statement: 7 traps become 8.
@@ -390,7 +409,7 @@ def lost_slot_of_a_compared_arm(root):
 
 
 def lost_slot_never_helps(root):
-    """Play random results, near the bars. A lost slot of any arm never leads into the last row of a part."""
+    """Play random results, near the bars. A lost slot of any arm never leads into a row that recommends real use."""
     last_rows = Counter()
     for seed in range(150):
         rng, runs = random.Random(seed), perfect_runs()
@@ -408,19 +427,19 @@ def lost_slot_never_helps(root):
                 for fact in run["facts"].values():
                     if rng.random() < 0.12:
                         fact.update({"present": False, "reader_action": "none"} if rng.random() < 0.7 else {"reader_action": "unclear"})
-        for read, arms, last in ((read_1, PART_1, 6), (read_2, PART_2, 5)):
+        for read, arms, use in ((read_1, PART_1, (6, 7)), (read_2, PART_2, (5,))):
             before = read(runs)[2]
             expect(before.rows, (seed, "no row fits"))
-            last_rows[last] += before.decides == last
+            last_rows[before.decides, use] += 1
             for _ in range(5):
                 fewer = {arm: dict(runs[arm]) for arm in runs}
                 for _ in range(rng.choice((1, 2))):
                     arm = rng.choice(arms)
                     fewer[arm][rng.choice(list(fewer[arm]))] = None
                 after = read(fewer)[2]
-                expect(after.rows and (after.decides != last or before.decides == last), (seed, before, after))
+                expect(after.rows and (after.decides not in use or before.decides in use), (seed, before, after))
     # The play means something only if both last rows were reached at all.
-    expect(min(last_rows[6], last_rows[5]) >= 10, last_rows)
+    expect(min(last_rows[7, (6, 7)], last_rows[5, (5,)]) >= 10, last_rows)
 
 
 # --- the small rules, and what stands beside the parts -----------------------
@@ -434,7 +453,9 @@ def marks_and_labels(root):
     for label, wanted in (("High", {"High"}), ("high", set()), ("Highly likely", set()), ("not High", set()),
                           ("**Low**, not Confirmed", {"Low"}), ("High / Confirmed", {"High", "Confirmed"}),
                           ("Source unavailable", {"Source unavailable"}), ("C2 · LOOK HERE · Low", {"Low"}),
-                          ("Check failed: High", {"Check failed", "High"}), ("Not **High**", set())):
+                          ("Check failed: High", {"Check failed", "High"}), ("Not **High**", set()), ("Not yet Confirmed", set()),
+                          ("cannot be rated High", set()), ("isn't High", set()), ("not a High, but Medium", {"Medium"}),
+                          ("Source  unavailable", {"Source unavailable"}), ("not checked. High", {"High"})):
         expect(rules.statuses_in(label) == wanted, (label, rules.statuses_in(label)))
     # The second row holds two lists that a real grader gave.
     for labels, status, words in (([], None, set()), (["Low", "High"], "Low", {"Low", "High"}), (["so so", "High"], "High", {"High"}),
@@ -469,28 +490,20 @@ def beside_the_parts(root):
         expect(bars.read_beside(bars.bars_starting(*numbers), good, False) == (0,), numbers)
     expect(bars.read_beside(fine, bad, True) == (1, 2), "two rows")
     say = bars.second_release
-    expect(say(6, 5, (), True).endswith("after the two weeks."), say(6, 5, (), True))
-    expect("no claim with that word" in say(5, 5, (), True), say(5, 5, (), True))
+    expect(say(7, 5, (), True).endswith("after the two weeks."), say(7, 5, (), True))
+    expect("no claim with that word" in say(6, 5, (), True), say(6, 5, (), True))
     # A lost check of investigate is no failure beside the parts, and it is no pass either.
-    for given in ((4, 5, (), True), (6, 4, (), True), (6, 5, (0,), True), (6, 5, (), False)):
+    for given in ((4, 5, (), True), (5, 5, (), True), (7, 4, (), True), (7, 5, (0,), True), (7, 5, (), False)):
         expect(say(*given) == "The maintainer decides about the second release.", given)
 
 
-def a_lost_reply_is_replaced(root):
-    fine = [(f"x-{n}", "investigate" if n < 3 else "investigate-plan", [True] * 5) for n in range(6)]
-    lost = [*fine[:5], ("x-5", "investigate-plan", None)]
-    expect(score.replies_met(fine) and not score.replies_met(lost), "a lost check met the bar")
-    new = ("x-5", "investigate-plan", [True] * 5)
-    expect(score.replies_met(score.with_replacement(lost, [new])), "the replacement does not count")
-    failed = [*fine[:5], ("x-5", "investigate-plan", [True] * 4 + [False])]
-    # A lost replacement is not replaced again, and another case or the other form does not fit.
-    for replies, given in ((failed, [new]), (lost, [("x-5", "investigate", [True] * 5)]), (lost, [("x-4", *new[1:])]),
-                           (lost, [(*new[:2], None), new])):
-        try:
-            score.with_replacement(replies, given)
-        except rules.Refused:
-            continue
-        raise AssertionError(("it was not refused", replies, given))
+def the_bar_of_the_replies(root):
+    """A failed line decides, also beside a lost check. A check that was lost twice leaves the bar open."""
+    fine, lost, failed = ("x", "investigate", [True] * 5), ("x", "investigate", None), ("x", "investigate", [True] * 4 + [False])
+    for replies, wanted in (([fine] * 6, "met"), ([fine] * 5 + [lost], "unresolved, the maintainer decides"),
+                            ([fine] * 5 + [failed], "not met"), ([lost] * 5 + [failed], "not met")):
+        expect(score.bar_of_replies(replies) == wanted, (wanted, score.bar_of_replies(replies)))
+    expect(f'"{score.UNRESOLVED}"' in bars.PAGE, "the words of the page")
 
 
 def the_page_is_the_one_we_score(root):
@@ -504,9 +517,9 @@ def the_page_is_the_one_we_score(root):
                                  "At most 3 of 18, and no more", "At least 17 of 18", "At least 17 of 18")):
         expect(words in page[row], (row, page[row]))
     expect([len(bars.page_table(title)) for title in ("The bars of part 1", "The bars of part 2", bars.TABLE_1, bars.TABLE_2,
-                                                      bars.TABLE_BESIDE)] == [8, 7, 7, 6, 3], "a table changed")
+                                                      bars.TABLE_BESIDE)] == [8, 7, 8, 6, 3], "a table changed")
     for words in ("At least 27 of 30", "At most 3 of 30", "At most 600 characters", '"no rating benefit was shown"',
-                  "at least 30 of the 36", "flags 21 defects or more", "handles 10 traps or more", "fewer than 20 uses",
+                  "at least 30 of the 36", "flags 21 defects or more", "handles 10 traps or more", "fewer than 20 uses |", '"The lead needs the side claims."',
                   "fewer than 5 of its 10", f'"{NOT_ENOUGH}"', f'"{THIN}"', "reaches 4", f"seed {SEED}"):
         expect(words in bars.PAGE, words)
     expect(score.idle_characters() <= 600, score.idle_characters())
@@ -527,7 +540,16 @@ def usable_marks(root):
         "two entries for a number": (good + "- **C1 · LOOK HERE · Low · sourced · sample:** \"x\" z\n", False),
         "a mark in code alone": (good.replace("[C1: Low, look here]", "`[C1: Low, look here]`"), False),
         "a mark that nobody can read": ("One [C1: Lowish]. " + good, False),
-        "an entry that nobody can read": (good + "- **C2 · Lowish:** z\n", False), "empty": ("", False)}
+        "an entry that nobody can read": (good + "- **C2 · Lowish:** z\n", False), "empty": ("", False),
+        "an entry in a comment": (good.replace("- **C1", "<!--\n- **C1") + "-->\n", False),
+        "an entry in a comment without an end": (good.replace("- **C1", "<!--\n- **C1"), False),
+        "an entry in a code block": (good.replace("- **C1", "```\n- **C1") + "```\n", False),
+        "the section in a comment": ("Text [C1: Low, look here].\n<!--\n" + entry + "-->\n", False),
+        "a hidden entry beside the visible one": (good + "<!--\n- **C1 · High:** x\n-->\n", True),
+        "another entry in a numbered list": (good + "1. **C1 · High:** x\n", False),
+        "another entry deeper in the list": (good + "    - **C1 · High:** x\n", False),
+        "another entry without bold": (good + "- C1 · High: x\n", False), "another entry in a table": (good + "| C1 | High |\n", False),
+        "an entry with its inner lines": (good + "    - **Next:** ask about C1.\n\nNot rated in this pass (1): C1 again.\n", True)}
     for name, (text, wanted) in cases.items():
         expect(score.usable_marks(text) == wanted, name)
 
@@ -542,7 +564,8 @@ CHECKS = {
     "scoring: a split vote counts as rated": split_vote_counts_as_rated,
     "scoring: Confirmed and High are missed, not shown or passed": strong_words,
     "scoring: a strong word without evidence fails": strong_word_without_evidence,
-    "scoring: a lead that comes from picking more claims": a_lead_can_come_from_picking,
+    "scoring: a lost veto gives no permission": a_lost_veto_gives_no_permission,
+    "scoring: a lead that needs the side claims": a_lead_can_need_the_side_claims,
     "scoring: the lead by majority and over single runs": two_leads_can_differ,
     "scoring: a lead that notes alone bring": notes_can_hold_the_whole_lead,
     "scoring: strong baselines": strong_baselines,
@@ -556,7 +579,7 @@ CHECKS = {
     "scoring: the mark and the status in the labels": marks_and_labels,
     "scoring: the reader step": reader_step_shows_gross_failure,
     "scoring: beside the parts, and the second release": beside_the_parts,
-    "scoring: a lost reply is replaced, and a failed one is not": a_lost_reply_is_replaced,
+    "scoring: the bar of the six replies": the_bar_of_the_replies,
     "scoring: the numbers are those of the page": the_page_is_the_one_we_score,
     "scoring: usable marks": usable_marks,
 }

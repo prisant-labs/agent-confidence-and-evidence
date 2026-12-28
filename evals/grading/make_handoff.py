@@ -1,6 +1,8 @@
 """Make the neutral copies and one folder for each grading, so that nobody who judges an output sees its arm.
 
 Usage: python make_handoff.py arms|investigate CASES KEYS OUTPUT_FOLDER --frozen FILE --hashes FILE
+       python make_handoff.py investigate CASES KEYS OUTPUT_FOLDER --frozen FILE --hashes FILE --replaces KEYS OUTPUT_FOLDER
+The second form hands over the one replacement of a lost check, and writes it down in the output folder of the first test.
 Exit code 0: every folder is there. 1 or 2: refused.
 The folders go into the keys folder, because they hold text of the keys. The table that leads back
 to the arm goes into the output folder of the runs. No arm, mark or text is printed.
@@ -16,15 +18,15 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_grades  # noqa: E402
 import rules  # noqa: E402
 import run_batch  # noqa: E402
 import slots  # noqa: E402
-from rules import DEFECTS, REPO, Refused, tell  # noqa: E402
+from rules import DEFECTS, FOLDERS, REPO, TABLES, Refused, tell  # noqa: E402
 from judge import read_stream  # noqa: E402
-from run_case import names_found, sha256  # noqa: E402
+from run_case import hash_files, names_found, sha256  # noqa: E402
 
-FOLDERS = {"arms": "handover", "investigate": "handover-investigate"}
-TABLES = {"arms": "blind-table.json", "investigate": "blind-table-investigate.json"}
+REPLACED = "replaced-checks.json"
 # Every file and folder gets this one time: 1 January 2026, 00:00 UTC.
 ONE_TIME = 1767225600
 
@@ -33,12 +35,16 @@ ONE_TIME = 1767225600
 
 REAL_NAME = rules.read_json(REPO / ".claude-plugin" / "plugin.json")["name"]
 TEST_NAME = rules.read_json(rules.CONFIG)["plugin"]["name"]
-SKILLS = {"check": "a check", "annotate": "the marking step", "investigate": "a closer look"}
+# A name becomes the name of a method, and not an act. So a sentence that denies the use of a skill stays true.
+SKILLS = {"check": "the checking method", "annotate": "the marking method", "investigate": "the closer-look method"}
 OPTIONS = {"--fresh": "a new checker", "--no-web": "no web access", "--deep": "more depth",
            "--all": "no limit on the claims", "--plan": "a written plan"}
 AUDIENCE = {"human": "for a person", "agent": "for an agent"}
 METHOD, DOCUMENT, SAME = "the method", "the document", "this method"
-ARM_IN_WORDS = r"plain\s+prompt|ordinary\s+prompt|no[\s-]+levels\s+arm|statuses\s+arm|workflow\s+arm"
+# The marks of Markdown can stand around a word of an arm's name, as in "the **Statuses** arm".
+MARKS = r"[*_`]{0,3}"
+ARM_IN_WORDS = "|".join(name.replace(" ", rf"{MARKS}[\s-]+{MARKS}") for name in
+                        ("plain prompt", "ordinary prompt", "no levels arm", "statuses arm", "workflow arm"))
 # Terms that may stay, and that the report counts as traces. The freeze holds the first list.
 TRACES = [*rules.read_json(rules.CONFIG)["unblinding_terms"], "--top", "--for", "--deep", "--all", "--plan",
           "skill", "plugin", TEST_NAME]
@@ -49,10 +55,16 @@ def _term(pattern):
     return rf"(`)?(?<![\w-]){pattern}(?(1)`)"
 
 
+def arm_out(found):
+    """Marks around the whole name stay. When marks stand inside the name, those around it belong to them and go too."""
+    inside = re.search(r"[*_`]", found["term"]) or found["left"] == found["right"] == "`"
+    return SAME if inside else found["left"] + SAME + found["right"]
+
+
 # The rows of the table: the name for the count, what to find, and what to write.
 # The group `term` is what may also stand in the case's own files.
 ROWS = [
-    ("arm", _term(rf"(?i:the\s+)?(?P<term>(?i:{ARM_IN_WORDS}))(?!\w)"), lambda found: SAME),
+    ("arm", rf"(?<![\w-])(?i:the\s+)?(?P<left>{MARKS})(?P<term>(?i:{ARM_IN_WORDS}))(?P<right>{MARKS})(?!\w)", arm_out),
     ("skill", rf"(?<![\w-])(?=(?i:the)\s|`)(?i:the\s+)?(?P<term>`?(?:/?(?:{REAL_NAME}|{TEST_NAME}):|/)?(?P<skill>{'|'.join(SKILLS)})`?\s+skill)(?!\w)",
      lambda found: SKILLS[found["skill"]]),
     ("skill", _term(rf"(?P<term>(?<![./\\:])(?:/?(?:{REAL_NAME}|{TEST_NAME}):|/)(?P<skill>{'|'.join(SKILLS)}))(?![\w/-]|\.\w)"),
@@ -96,8 +108,9 @@ def neutral(text, own_texts, work=(), kits=()):
             changes[name] += 1
             new = write(found)
             # A name of several words can begin a sentence, and then the new words begin it too.
-            first = found[0].lstrip("`")[0]
-            return new[0].upper() + new[1:] if first.isupper() and re.search(r"\s", found["term"]) else new
+            if found[0].lstrip("*_`")[0].isupper() and re.search(r"\s", found["term"]):
+                new = re.sub(r"[a-z]", lambda letter: letter[0].upper(), new, count=1)
+            return new
         text = pattern.sub(put, text)
     traces = [term for term in names_found(text, dict.fromkeys(TRACES)) if term.lower() not in own]
     return text, {name: count for name, count in changes.items() if count}, traces
@@ -124,12 +137,6 @@ def read_slots(what, cases, keys_folder, out, frozen, hash_file, partial=False):
     argv += ["--keys", keys_folder] if what == "investigate" else []
     plan = run_batch.make_plan(run_batch.read_command([str(part) for part in argv]), claude="not used")
     return rules.read_json(rules.CONFIG), rules.finished_work(plan, out)
-
-
-def check_lost(lost, allowed):
-    """Stop when any arm lost more slots than the protocol allows, whatever kind of session it has. No arm is named."""
-    if any(number > allowed for number in lost.values()):
-        raise Refused("an arm lost more slots than the protocol allows. The maintainer decides how to go on")
 
 
 # --- the folders -------------------------------------------------------------
@@ -177,13 +184,29 @@ def write_folder(folder, files):
     os.utime(folder, (ONE_TIME, ONE_TIME))
 
 
-def make(what, cases, keys_folder, out, frozen, hash_file, allow_lost=None, partial=False):
+def replace_lost(keys_folder, out, table, first_keys, first_out):
+    """Write down in the first test which new checks stand for its lost ones. Each lost check gets one new case, once."""
+    first, states = check_grades.read_table("investigate", first_keys, first_out)
+    lost = {(slot["case"], slot["arm"]) for slot in first["slots"] if check_grades.is_lost(slot, states)}
+    if not {(slot["case"], slot["arm"]) for slot in table["slots"]} <= lost:
+        raise Refused("a replacement stands only for a lost check, and under the name of its case")
+    if table["frozen_sha256"] != first["frozen_sha256"] or {*table["cases_sha256"].values()} & {*first["cases_sha256"].values()}:
+        raise Refused("a replacement needs a new case and the same freeze file")
+    path, entry = first_out / REPLACED, {"keys": str(keys_folder), "out": str(out), "slots": table["slots"]}
+    kept = rules.read_json(path) if path.exists() else {}
+    new = {slot["case"]: entry for slot in table["slots"]}
+    if any(kept.get(case, entry) != entry for case in new):
+        raise Refused("this check was replaced before. A second loss is for the maintainer to decide")
+    rules.write_json(path, {**kept, **new})
+
+
+def make(what, cases, keys_folder, out, frozen, hash_file, allow_lost=None, replaces=None):
     """Make every folder of one command, and write the table. Return the counts to show."""
-    freeze = rules.open_freeze(frozen)
-    config, work = read_slots(what, cases, keys_folder, out, frozen, hash_file, partial)
+    freeze, listed = rules.open_freeze(frozen), slots.hash_list(cases)
+    config, work = read_slots(what, cases, keys_folder, out, frozen, hash_file, partial=bool(replaces))
     keys = rules.read_keys(keys_folder, sorted({slot.case for slot in work.plan.slots}))
     lost = {arm: work.count("lost", arm) for arm in {slot.arm for slot in work.plan.slots}}
-    check_lost(lost, config["batch"]["lost_slots"] if allow_lost is None else allow_lost)
+    check_grades.check_lost(lost, allow_lost)
     entries, folders = [], {}
     for slot in work.plan.slots:
         tries = work.done[slot.key]
@@ -197,8 +220,8 @@ def make(what, cases, keys_folder, out, frozen, hash_file, allow_lost=None, part
         record = rules.read_json(out / "index" / f"{first.id}.json")
         text = (out / record["output"]).read_bytes().decode("utf-8", errors="replace")
         work_folders, kits = session_folders(record, out / "index")
-        copy, changes, traces = neutral(text, [name + "\n" + own for name, own in rules.case_texts(cases / slot.case).items()],
-                                        work_folders, kits)
+        own = rules.read_folder(cases / slot.case, listed[slot.case])
+        copy, changes, traces = neutral(text, [name + "\n" + words for name, words in own.items()], work_folders, kits)
         entry.update(id=first.id, changes=changes, traces=traces)
         for step, (name, value) in folders_for(what, keys[slot.case]).items():
             entry["folders"][step] = folder_name(config["batch"]["seed"], first.id, step)
@@ -208,15 +231,18 @@ def make(what, cases, keys_folder, out, frozen, hash_file, allow_lost=None, part
     root = keys_folder / FOLDERS[what]
     table = {"format": "blind-table-1", "what": what, "frozen_sha256": freeze["sha256"],
              "keys_sha256": sha256((keys_folder / slots.HASH_LIST).read_bytes()),
-             "cases_sha256": slots.hash_list(cases),
+             "cases_sha256": listed, "handed_sha256": {name: hash_files(files) for name, files in sorted(folders.items())},
              "slots": sorted(entries, key=lambda entry: (entry["case"], entry["arm"], entry["run"]))}
     path = out / TABLES[what]
     if path.exists() and rules.read_json(path) != table:
         raise Refused("the output folder holds the table of another handover")
+    root.mkdir(parents=True, exist_ok=True)
     for name in sorted(folders):
         write_folder(root / name, folders[name])
     if {entry.name for entry in root.iterdir()} != set(folders):
         raise Refused("the handover folder holds something that this handover did not make")
+    if replaces:
+        replace_lost(keys_folder, out, table, *replaces)
     rules.write_json(path, table)
     return len(entries), sum(lost.values()), len(folders)
 
@@ -229,16 +255,17 @@ def run(argv):
     parser.add_argument("out", help="the output folder of the runs")
     parser.add_argument("--frozen", required=True, help="the freeze file of the runs")
     parser.add_argument("--hashes", required=True, help="the list of hashes of the cases")
-    parser.add_argument("--allow-lost", type=int, metavar="N",
-                        help="the maintainer's decision to go on with up to N lost slots in an arm")
-    parser.add_argument("--partial", action="store_true", help="only for the replacement of a lost check of investigate")
+    check_grades.add_lost_option(parser)
+    parser.add_argument("--replaces", nargs=2, metavar=("KEYS", "OUTPUT_FOLDER"),
+                        help="the two folders of the first test, whose lost check of investigate this new case replaces")
     args = parser.parse_args(argv)
-    if args.partial and args.what == "arms":
-        raise Refused("the arms are handed over as a whole")
+    if args.replaces and args.what == "arms":
+        raise Refused("only a check of investigate is replaced")
     cases, keys, out = Path(args.cases).resolve(), rules.private_folder(args.keys), Path(args.out).resolve()
     if not cases.is_dir() or not (out / "index").is_dir() or out.is_relative_to(keys):
         raise Refused("the cases folder or the output folder is missing, or the output folder lies in the keys folder")
-    slots_there, lost, made = make(args.what, cases, keys, out, args.frozen, args.hashes, args.allow_lost, args.partial)
+    replaces = args.replaces and (rules.private_folder(args.replaces[0]), Path(args.replaces[1]).resolve())
+    slots_there, lost, made = make(args.what, cases, keys, out, args.frozen, args.hashes, args.allow_lost, replaces)
     tell(f"{slots_there} slots, {lost} lost. {made} folders for judging sessions are ready.")
     return 0
 

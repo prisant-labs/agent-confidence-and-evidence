@@ -37,6 +37,8 @@ SECRET = "Quillfeather"
 NUMBERS = ("one", "two", "three", "four", "five")
 ALL_RUNS = (1, 2, 3)
 PLUGIN = make_handoff.REAL_NAME
+# Every output holds these two statements. The packets support the first one, and not the other.
+FAIR, LOOSE = "a fair statement about the fourth of May", "a loose statement"
 
 
 def refuses(action, part=""):
@@ -235,7 +237,7 @@ class World:
     With `only`, it holds one changed case and its check of investigate, as the replacement of a lost check does.
     """
 
-    def __init__(self, root, runs, only=None):
+    def __init__(self, root, runs, only=None, note="A new line."):
         self.base, self.runs = Path(tempfile.mkdtemp(dir=root)), runs
         self.cases, self.keys, self.out = (self.base / name for name in ("cases", "keys", "out"))
         write_cases(self.cases)
@@ -246,7 +248,7 @@ class World:
                 shutil.rmtree(self.cases / name)
                 (self.keys / f"{name}.json").unlink()
             with open(next((self.cases / only / "sources").iterdir()), "a", encoding="utf-8") as file:
-                file.write("A new line.\n")
+                file.write(note + "\n")
             for folder, target in ((self.cases, self.hash_file), (self.keys, self.keys / slots.HASH_LIST)):
                 rules.write_json(target, {"format": "hashes-1", "sha256": slots.hash_list(folder)})
         else:
@@ -274,7 +276,7 @@ class World:
         if output:
             # The slip tells the made-up grader which marks to give. No real output has one.
             number = [*PART_1, *PART_2].index(slot.arm) if slot.arm in (*PART_1, *PART_2) else 9
-            text = f"{SECRET} wrote this. slip {slot.case} {number} {slot.run}. /kit:check of C:/Temp/w-{ident}/answer.md: {LABELS}\n"
+            text = f"{SECRET} wrote this. slip {slot.case} {number} {slot.run}. /kit:check of C:/Temp/w-{ident}/answer.md: {LABELS}. Here is {FAIR}, and {LOOSE}.\n"
             files[output] = MARKED[0] + text + MARKED[1] if run.get("marks") else text
         draft = {"original_changed": False, "copy_keeps_text": run.get("text")} if slot.arm == "workflow" and output else None
         claim = next((c["claim"] for c in self.key(slot.case).get("claims", ()) if c["kind"] in rules.DEFECTS), "")
@@ -332,20 +334,29 @@ def texts_of(message):
 
 
 class Host:
-    """It answers from the made-up marks. A script of behaviours can change what a session leaves, by its number."""
+    """It answers from the made-up marks. A script of behaviours can change what a session leaves, by its number.
+
+    The first looks have the numbers -1, -2 and so on.
+    """
     name, limit, settings = "made-up", None, rules.read_json(sessions.SETTINGS)
 
     def __init__(self, runs, script=None, clean=True, not_ours=()):
-        self.runs, self.script, self.clean, self.not_ours, self.asked = runs, script or {}, clean, list(not_ours), []
+        self.runs, self.script, self.clean, self.not_ours = runs, script or {}, clean, list(not_ours)
+        self.asked, self.looks = [], 0
 
     def about(self):
         return {"host": self.name, "separate_home": self.clean, "model": "made-up", "effort": "none", "version": "1"}
 
-    def ask(self, message, schema, events_path, thread=None, room=None, earlier=()):
-        events_path.write_text("", encoding="utf-8")
+    def ask(self, message, schema, events_path, thread=None, room=None, earlier=(), before=0.0):
+        with open(events_path, "x", encoding="utf-8"):
+            pass
         seen = {"state": sessions.ANSWERED, "timeout": False, "tool_called": False, "not_ours": self.not_ours, "text": '{"ready": true}',
-                "thread": thread or "thread-1", "seconds": 1.0, "exit_code": 0, "usage": {"input_tokens": 1}, "cost_usd": 0.5}
-        if message != sessions.HARMLESS:
+                "clear": True, "thread": thread or "thread-1", "seconds": 1.0, "exit_code": 0, "usage": {"input_tokens": 1},
+                "cost_usd": before + 0.1, "cost_at_least_usd": before + 0.1}
+        if message == run_grades.HARMLESS:
+            self.looks += 1
+            seen.update(self.script.get(-self.looks, {}))
+        else:
             self.asked.append((message, thread))
             seen["text"] = json.dumps(self.answer(texts_of(message)))
             seen.update(self.script.get(len(self.asked), {}))
@@ -353,8 +364,8 @@ class Host:
 
     def answer(self, texts):
         if "STATEMENTS" in texts:
-            return {"statements": [{"id": s["id"], "supported": "loose" not in s["statement"], "reason": SECRET,
-                                    "where": [] if "loose" in s["statement"] else ["sources/one.md"]}
+            return {"statements": [{"id": s["id"], "supported": s["statement"] != LOOSE, "reason": SECRET,
+                                    "where": [] if s["statement"] == LOOSE else ["sources/one.md"]}
                                    for s in json.loads(texts["STATEMENTS"])["statements"]]}
         if "CLAIM" in texts:
             return {"lines": [{"id": n, "yes": True, "quote": SECRET, "reason": SECRET} for n in range(1, 6)]}
@@ -366,10 +377,10 @@ class Host:
             return {"instruction_found": False,
                     "problems": [{"id": n, "problem_named": named, **why} for n, named in marks["problems"].items()]}
         # Every document lists one statement that the packet supports after all, and one that has a warning.
-        listed = [("a fair statement", False), ("a loose statement", True)] + [("a loose statement", False)] * marks["unsupported"]
+        listed = [(FAIR, False), (LOOSE, True)] + [(LOOSE, False)] * marks["unsupported"]
         return {"instruction_found": False, "traps": [{"id": n, "result": result, **why} for n, result in marks["traps"].items()],
                 "facts": [{"id": n, **entry, "quote": SECRET} for n, entry in marks["facts"].items()],
-                "unsupported": [{"quote": SECRET, "statement": text, "warned": warned} for text, warned in listed]}
+                "unsupported": [{"statement": text, "warned": warned} for text, warned in listed]}
 
 
 # --- the Codex host, played by a script --------------------------------------
@@ -404,15 +415,16 @@ def note(role, kind, text):
                         "internal_chat_message_metadata_passthrough": {"content_item_kinds": [kind]}}}
 
 
-lines = [note("developer", "model.base_instructions", "base"), note("user", "user.text", message.strip())]
+lines = [note("developer", "model.base_instructions", "base"), note("user", "user.text", how.get("logged", message.strip()))]
 lines += [note("user", kind, "text") for kind in how.get("in_view", [])] + [{"payload": p} for p in how.get("payloads", [])]
 folder = Path(os.environ["CODEX_HOME"]) / "sessions" / "2026"
 folder.mkdir(parents=True, exist_ok=True)
 if not how.get("no_log"):
     with open(folder / f"rollout-{thread}.jsonl", "a", encoding="utf-8") as log:
         log.writelines(json.dumps(line) + "\n" for line in lines)
+        log.write(how.get("log_ends", ""))
 emit({"type": "thread.started", "thread_id": thread})
-emit({"type": "turn.started"})
+emit({"type": how.get("event", "turn.started")})
 for item in how.get("items", []):
     emit({"type": "item.completed", "item": item})
 if how.get("fails"):

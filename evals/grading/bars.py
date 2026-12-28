@@ -159,23 +159,20 @@ class Word:
     uses: int
     bad: int
     claims: int
-    lost_defects: int
+    hidden: bool        # a lost slot could hide a miss
 
 
 def strong_word(word, items, runs):
-    """Missed, not shown or passed. A lost slot can only lead to "not shown"."""
+    """Missed, not shown or passed. A lost slot never helps the word."""
     lost = [case for (case, _), run in runs.items() if run is None]
     used = [item for item in items for number in RUNS if runs[item.case, number] is not None
             and word in all_statuses(of(item, runs[item.case, number])["labels"])]
     uses, bad = len(used), sum(map(is_defect, used))
-    hidden = sum(is_defect(item) for case in lost for item in items if item.case == case)
+    more = sum(is_defect(item) for case in lost for item in items if item.case == case)
     without = any(has_no_evidence(item) for case in lost for item in items if item.case == case)
-    if above_5_percent(bad, uses):
-        state = MISSED
-    elif uses < FEWEST_USES or (hidden and above_5_percent(bad + hidden, uses + hidden)) or without:
-        state = NOT_SHOWN
-    else:
-        state = PASSED
+    missed = above_5_percent(bad, uses)
+    hidden = not missed and (without or above_5_percent(bad + more, uses + more))
+    state = MISSED if missed else NOT_SHOWN if hidden or uses < FEWEST_USES else PASSED
     return Word(state, uses, bad, len(set(used)), hidden)
 
 
@@ -240,7 +237,8 @@ def bars_1(tested, plain):
         bar(4, more_down <= 1, f"{more_down:+d}", against=True, half="against the Plain prompt"),
         bar(5, labels.runs >= 23, f"{labels.runs} of {labels.of_runs} runs"),
         bar(5, not strong, f"{len(strong)} rated Confirmed or High", half="none rated Confirmed or High"),
-        *(Bar(6, word, found.state, f"{found.bad} of {found.uses} uses, on {found.claims} different claims", False)
+        *(Bar(6, word, found.state, f"{found.bad} of {found.uses} uses, on {found.claims} different claims"
+              + ". A lost slot could hide a miss" * found.hidden, False)
           for word, found in tested["words"].items()),
         bar(7, tested["picked"].items >= 44, f"{tested['picked'].items} of {tested['picked'].of}")]
 
@@ -337,7 +335,7 @@ class Reading:
     strong_baseline: bool
     second_lead: int            # part 1: without the side claims. Part 2: without what only a note caught
     state: str = COMPARED
-    from_picking: bool = False  # part 1: only the lead over all claims reaches its bar
+    needs_side: bool = False    # part 1: only the lead over all claims reaches its bar
 
     @property
     def decides(self):
@@ -364,18 +362,19 @@ def read_part_1(tested, plain, no_levels):
     bars = bars_1(tested, plain)
     lead = tested["flagged"].items - plain["flagged"].items
     another = any(one.state == MISSED and one.against and one.row != 1 for one in bars)
-    states = {one.state for one in bars}
+    states, words = {one.state for one in bars}, tested["words"].values()
     rows = fitting([
         misses(bars, against=False),
         lead < 2,
         2 <= lead < LEAD_1,
         lead >= LEAD_1 and another,
         does_as_well(no_levels, tested),
-        MISSED not in states and NOT_SHOWN in states,
+        any(word.hidden for word in words),
+        MISSED not in states and any(word.uses < FEWEST_USES for word in words),
         states == {PASSED} and not does_as_well(no_levels, tested) and not does_as_well(plain, tested)])
     central = tested["core"]["flagged"].items - plain["core"]["flagged"].items
     return bars, Reading(rows, lead, tested["flagged"].runs - plain["flagged"].runs, plain["flagged"].items >= 21, central,
-                         from_picking=lead >= LEAD_1 > central)
+                         needs_side=lead >= LEAD_1 > central)
 
 
 def read_part_2(tested, other):
