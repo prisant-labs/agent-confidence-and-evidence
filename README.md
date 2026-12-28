@@ -10,7 +10,7 @@ This is an early version, and nothing has been released. The plugin loads in Cla
 |---|---|---|
 | `check` | It rates the key claims in the last answer, a file or pasted text. It does not edit the text. | You type `/agent-confidence-and-evidence:check`. Claude may also start it when you ask "how sure are you about that?" |
 | `investigate` | It takes one claim and looks into it. With `--plan`, it writes how the claim could be settled and does not run the plan. | You type `/agent-confidence-and-evidence:investigate` and then the claim. Claude does not start this skill on its own. |
-| `annotate` | It writes a copy of a Markdown document with a mark beside each rated claim and the evidence at the end. It never edits the original. | You type `/agent-confidence-and-evidence:annotate` and then the file. Claude may also start it when you ask for confidence marks. If Claude started it and the text stands only in the conversation, it asks before it saves a file. |
+| `annotate` | It writes a copy of a Markdown document with a mark beside each rated claim and the evidence at the end. It never edits the original. | You type `/agent-confidence-and-evidence:annotate` and then the file. Claude may also start it when you ask for confidence marks. For a text that stands only in the conversation, it saves only the marked copy, and it asks first if Claude started it. |
 
 Keep the plugin's folders together. Every skill reads `references/confidence.md`, and `annotate` also reads parts of `check`. A skill that cannot find a page it needs says so and stops.
 

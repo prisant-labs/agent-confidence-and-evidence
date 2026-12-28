@@ -1,6 +1,6 @@
 # Confidence rules
 
-Use this page whenever you rate a claim. A rating comes from the evidence you examined, never from how sure you feel or how sure the text sounds.
+A rating comes from the evidence you examined, never from how sure you feel or how sure the text sounds.
 
 ## What a rating holds
 
@@ -29,7 +29,7 @@ Gap: the file covers one weekend, during a night-shift trial.
 | **Source unavailable** | The claim rests on a source that you could not reach | The name of the source, and why you could not open it |
 | **Check failed** | The check itself broke | What you tried, and the error |
 
-Only High, Medium and Low are levels of confidence. Confirmed and Disproved report a direct check. Judgment, Source unavailable and Check failed say that no level applies. The eight are not one ranked scale. Confirmed is not a step above High: one passing run confirms that run.
+Only High, Medium and Low are levels of confidence. Judgment, Source unavailable and Check failed say that no level applies. The eight are not one ranked scale. Confirmed is not a step above High: one passing run confirms that run.
 
 ## How to pick the status
 
@@ -67,8 +67,8 @@ The stated scope is the cases that the claim names, not every case you can imagi
 
 A sample covers its population only for a claim about one share, such as "most members", and only if all of these hold:
 
-- A document says that the cases were drawn at random, one by one, from the claim's whole population.
-- Anyone drawn who did not answer is counted against the claim.
+- A document says that it is a simple random sample: distinct cases from the claim's whole population, each with the same chance.
+- The share is of everyone drawn. In this test only, a missing answer counts against the claim.
 - The sample holds at least 30 cases.
 - The unrounded share clears the claim's threshold, on the claimed side, by more than 1 divided by the square root of the sample size. For 400 people, that is 5 points.
 
@@ -79,14 +79,14 @@ Otherwise the claim is Medium at most, with the gap `sample`. So is an average, 
 | "The importer loaded orders.csv" | You ran it on that file, and it loaded | Confirmed |
 | "The importer accepts CSV and TSV files" | You ran it on several files of both kinds, and all loaded | High |
 | The same claim | You ran it on one CSV file | Medium, `wider` |
-| "Most members renew early" | A documented random sample of 400 from 5,000 members, of whom 64% renewed early | High |
+| "Most members renew early" | A documented simple random sample of 400 from 5,000 members, of whom 64% renewed early | High |
 | The same claim | The same sample, with 53% | Medium, `sample` |
 | The same claim | Twelve members who answered a thank-you email | Low, `sample` |
 | "Nothing here uses the old API" | You searched the source folder, and not the scripts folder | Medium, `wider` |
 
 ### Medium or Low
 
-Ground that nobody examined gives Medium. A specific sign that the unexamined part would differ gives Low. A sample that fails the test above is a sign if people chose themselves, were chosen for a related trait, or mostly never answered.
+Ground that nobody examined gives Medium. A specific sign that the unexamined part would differ gives Low. A biased sample is such a sign: people chose themselves, were chosen for a related trait, or mostly never answered in a draw that fails the test above.
 
 | Claim | Evidence | Rating |
 |---|---|---|
@@ -119,7 +119,7 @@ A claim that you did not rate gets no status. List it under the heading "Not rat
 | Basis | Meaning | Highest status it allows |
 |---|---|---|
 | **observed** | In this session you ran it, counted it, or opened the thing itself | Confirmed or Disproved |
-| **sourced** | A document you opened in this session says it | Confirmed or Disproved for "the source says X". High for X itself |
+| **sourced** | A document you opened in this session says it or contradicts it | Confirmed or Disproved for "the source says X". High for X itself |
 | **inferred** | Concluded from other claims | The status of its weakest premise, and never above High |
 | **recalled** | Memory, model knowledge, a log of earlier work, or another agent's report | Low, with the original date, until you check it again |
 | **no basis** | Nothing you examined bears on the claim, and you do not recall it | Low, with the gap `unsupported` |
@@ -151,12 +151,11 @@ Name the gap that decided the status. If two fit equally well, take the one high
 
 1. A source confirms only what it says.
 2. A conclusion cannot rank above its weakest premise.
-3. A fact carried from earlier work is recalled until you check it again.
-4. A claim that something does not exist must say what you searched, and what that search cannot see.
-5. Some claims have a ceiling. Say so when no check available today could raise the status further.
-6. Put evidence against the claim in the reason, even when the status stays the same.
-7. If the wording goes beyond the evidence, offer the narrowest wording that the evidence supports.
-8. Mark a claim "Look here" when a decision depends on it and its status is Disproved, Low, Source unavailable or Check failed. A decision depends on a claim if the decision would change were the claim false.
+3. A claim that something does not exist must say what you searched, and what that search cannot see.
+4. Some claims have a ceiling. Say so when no check available today could raise the status further.
+5. Put evidence against the claim in the reason, even when the status stays the same.
+6. If the wording goes beyond the evidence, offer the narrowest wording that the evidence supports.
+7. Mark a claim "Look here" when a decision depends on it and its status is Disproved, Low, Source unavailable or Check failed. A decision depends on a claim if the decision would change were the claim false.
 
 ## The web
 
@@ -177,12 +176,12 @@ You may use the web unless the user turned it off for this run.
 
 ## Report-back block
 
-Paste this block into the brief when another agent checks a claim for you. Give that agent this page as well. It fills in one block for each claim, and writes "none" in a field that does not apply.
+Paste this block into the brief when another agent checks a claim for you. It fills in one block for each claim, and writes "none" in a field that does not apply.
 
 ```text
 Claim: the exact words
 Status: one of the eight, and the number of the rule, 1 to 7, that gave it
-Look here: yes or no, by standing rule 8
+Look here: yes or no, by the standing rule for it
 Basis: observed, sourced, inferred, recalled or no basis
 Gap: one gap word, and what is missing
 Checked: what you opened, ran or counted, with its path, address or command, and the date
@@ -196,4 +195,4 @@ When you read a filled block:
 
 - Show the rating as the other agent's rating, not as your own.
 - A rating of Confirmed, Disproved, High or Medium needs a Checked line that someone can open or run again. Without one, show the claim as Low, `secondhand`.
-- If you build your own claim on a reported fact, that fact is recalled until you open the evidence yourself.
+- If you lower a returned rating, work out "Look here" and the order from the final rating.

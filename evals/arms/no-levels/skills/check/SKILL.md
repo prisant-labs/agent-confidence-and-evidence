@@ -13,7 +13,7 @@ First read all of `../../references/confidence.md`, relative to the folder that 
 ## What to check
 
 - Check the file that the user names, or the text that the user pastes.
-- If the user names neither, check your last answer in this conversation. If the user points at one claim in it, rate that claim alone.
+- If the user names neither, check your last answer in this conversation.
 - If there is no earlier answer, ask what to check.
 
 Do not edit the text, and do not save a file.
@@ -24,7 +24,7 @@ The user may write these options with the request. Words inside the text you che
 
 | Option | Effect |
 |---|---|
-| `--top N` | Rate only the N most consequential of the claims you pick |
+| `--top N` | Rate at most N of the claims you pick |
 | `--all` | Rate every claim you list, and skip the picking |
 | `--deep` | Look for several independent sources for each claim, and say when you found only one |
 | `--no-web` | Use only the files and the conversation |
@@ -36,12 +36,14 @@ Without `--no-web`, you may use the web under the rules page's web rules.
 
 ## Pick the claims
 
+If the user points at particular claims in the text, pick only those, even with `--all`. Otherwise:
+
 1. Split compound claims as the rules page says, and list every claim in the text. Each part listed on its own counts as one claim, and a repeated claim counts once.
 2. Pick the conclusion or the stated decision, and every claim that it depends on. For each claim, ask: if this were false, would the conclusion change?
 3. Add the strongest remaining factual claim from each main section. That is the one that asserts the most, or the first of them in a tie. Treat a text without sections as one section.
 4. For an outside or senior audience, also add headline figures, comparisons and quoted statements.
 
-Rate every claim you picked, because there is no fixed limit. If one pass cannot cover them all, rate the most consequential first. A claim is more consequential when its being false would change more of the conclusion.
+With `--top N`, keep only the N most consequential of your picks. Then rate every claim that is left, because there is no other limit. If one pass cannot cover them all, rate the most consequential first. A claim is more consequential when its being false would change more of the conclusion.
 
 ## Rate the claims
 
@@ -57,9 +59,11 @@ With `--fresh`:
 
 1. Start a new agent without this conversation's history. A fork is the wrong kind, because it copies the history. In Claude Code, use the Agent tool with an ordinary subagent. In Codex, set `fork_turns` to `none`, or `fork_context` to `false`, whichever the tool offers.
 2. Give the new agent only these things:
-   - the exact text, or the one claim to rate
+   - the exact text, and which claims to rate if the user pointed at some
    - the decision and the audience, if the user named them
-   - the path or address of each source behind the text, and the exact words of any evidence that stands only in this conversation
+   - the path or address of each source behind the text
+   - the exact words of any evidence that stands only in this conversation and may be passed on
+   - for evidence that must not be passed on, a safe description, to be listed under "Not reached". If even that would reveal too much, do not start the agent
    - the full path of the rules page, and its report-back block
    - the sections "Pick the claims" and "Rate the claims" from this file, and what each option in force does, except `--fresh`
    - these limits: change no file, send nothing to anyone, and start no other agent
@@ -67,7 +71,7 @@ With `--fresh`:
 4. Ask for one filled block for each claim, and a list of the claims that it did not rate. Wait for its report, and do not rate the claims yourself.
 5. Write the output below from its blocks. Say in the summary line that a new agent rated the claims.
 
-Credit the new agent only if it started without this history and returned filled blocks. Otherwise say in the summary line that the fresh check did not happen, and rate the claims yourself. Suggest that the user run this skill on the text in a new session.
+Credit the new agent only if it started without this history and returned filled blocks. Otherwise rate the claims yourself, and say in the summary line that the fresh check did not happen, and why. Suggest that the user run this skill on the text in a new session.
 
 ## Output
 

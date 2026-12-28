@@ -33,8 +33,9 @@ Chosen option: "A number and a status in square brackets, numbered in the order 
 The contract has these parts:
 
 - **The mark** is `[C1: Medium]`, or `[C2: Low, look here]` when the rules ask for a warning. The status is one of the eight in `references/confidence.md`.
-- **The number** follows the order in which the claims first appear. A repeated claim carries the same number at every place that states it.
-- **The entry** has the same number, status and warning as its marks. It quotes the claim. For a table cell or a code block, it says where the claim stands and gives it in plain words, without quotation marks.
+- **The number** follows the order of the first marks. A repeated claim carries the same number at every place that states it and may hold a mark.
+- **No mark** stands in front matter, a comment or a table of contents. These places do not count when the claims are numbered, quoted or checked for repeats. A claim that stands nowhere else is listed as not rated.
+- **The entry** has the same number, status and warning as its marks. It quotes the claim as it stands at its first mark. For a table cell or a code block, it says where the claim stands and gives it in plain words, without quotation marks.
 - **The summary line** names every number that needs a look, and no other.
 - **The document** is unchanged apart from the marks and the section.
 
