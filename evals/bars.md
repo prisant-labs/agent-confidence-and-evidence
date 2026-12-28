@@ -27,7 +27,7 @@ The exact prompts are in `runner/arms.json`. The Statuses arm and the Workflow a
 | Model and effort for every arm | `claude-opus-5-6`, `high` | The maintainer uses both every day |
 | Model and effort for the grader | `gpt-6.3-astra`, `high` | The arms run on Claude, so the grader does not |
 | Runs | 3 for each case in each arm | Two of three can outvote one odd run |
-| Limit for one run | 1.00 US dollar and 900 seconds, for all its steps together | A trial of `check` used under a third of the money and a tenth of the time |
+| Limit for one run | 2.00 US dollars and 900 seconds, for all its steps together | The dearest trial, an annotated page, used under half of the money and a fifth of the time |
 | Limit for one grading | 15 minutes, and one retry | A grading reads a few short texts |
 | Tools | Reading and searching files. Part 2 also has writing. No shell and no web in any arm | A live search cannot be repeated |
 | Order | Three rounds, each with one run of every case in every arm, shuffled with the seed 20261228 | A stop in the middle then costs every arm the same |

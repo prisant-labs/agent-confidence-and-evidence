@@ -1,6 +1,8 @@
-# The case runner
+# The runner
 
-`run_case.py` runs one case in one arm, one time. It needs Python 3.11 or later, the standard library and a signed-in `claude` command. It was tried with Claude Code 2.1.358 on Windows.
+`run_case.py` runs one case in one arm, one time. `run_batch.py` runs the whole test, and `run_starts.py` runs the test of starting. [The bars](../bars.md) hold the rules that all three follow.
+
+The runner needs Python 3.11 or later, the standard library and a signed-in `claude` command. It was tried with Claude Code 2.1.358 on Windows.
 
 The settings in `arms.json` are provisional until they are frozen.
 
@@ -10,7 +12,11 @@ The settings in `arms.json` are provisional until they are frozen.
 | `judge.py` | Decides from the event stream whether a run may be graded |
 | `arms.json` | Holds every setting: arms, prompts, model, limits and isolation |
 | `freeze.py` | Prints the hashes of the files that you name, and the version of the host |
-| `selftest.py` | Tests the runner without calling a model |
+| `run_batch.py` | Runs every slot of parts 1 and 2, and the six checks of `investigate` |
+| `run_starts.py` | Runs the test of starting, and counts the starts |
+| `slots.py` | Holds what both batches share: the table of causes, the repeat rule, the cap rule and the loop |
+| `selftest.py` | Tests `run_case.py` and `judge.py` without calling a model |
+| `selftest_batch.py` | Tests the other scripts without calling a model |
 
 ## The layout of a case
 
@@ -45,8 +51,12 @@ The runner takes no argument for answer keys, and it never reads one.
 | `statuses` | 1 | `check` | The final reply |
 | `ordinary` | 2 | The task, with one sentence that asks for confidence notes, and no plugin | `draft.md` |
 | `workflow` | 2 | The task, then `annotate` on the draft, in the same conversation | `draft.annotated.md` |
+| `investigate` | none | `investigate` on one claim | The final reply |
+| `investigate-plan` | none | The same with `--plan` | The final reply |
 
-Every part 1 arm gets the same two sentences about where the answer and its sources are. The two skills also get `--no-web`.
+Every arm on a finished answer gets the same two sentences about where the answer and its sources are. The skills also get `--no-web`.
+
+The last two arms belong to neither part. Their field `cases` names the cases that they run on, one time each. Their prompt holds the word `{claim}` in braces, and `run_case()` puts the claim there. No other arm accepts a claim. The command line of `run_case.py` has no option for it, so `run_batch.py` runs these arms.
 
 A step in `arms.json` has a `prompt`. Two more fields are optional:
 
@@ -55,7 +65,10 @@ A step in `arms.json` has a `prompt`. Two more fields are optional:
 
 So the `workflow` arm writes its draft without the plugin, as the `ordinary` arm does. The second step resumes the conversation and loads the plugin. It starts only when the first step was sound, left a draft that is not blank, and gave its cost.
 
-The runner keeps the exact bytes of the draft. After the second step it records two facts under `draft`. One is whether the original changed. The other is whether the copy still holds the same text once its marks and its last section are taken away. A difference never keeps a run out of grading, because it is a result.
+The runner keeps the exact bytes of the draft. After the second step it records two facts under `draft`. A difference never keeps a run out of grading, because it is a result.
+
+- `original_changed` compares every byte of the original.
+- `copy_keeps_text` compares the copy with the draft, once its marks and its last section are taken away. The two kinds of line end count as the same. A mark that stands alone on its line may bring blank lines of its own.
 
 ## A clean session
 
@@ -124,7 +137,7 @@ OUTPUT_FOLDER/
 
 The `index` folder names the arms, so a grader must never see it. An output counts only when a record names it under `output`. A crash can leave a file in `outputs/` that no record names.
 
-The runner writes the record before the first session starts, with the state `started`. It replaces the record in one move after that. A record that still says `started` belongs to a run that is going on, or to a runner that died. Its cost is then unknown.
+The runner writes the record before the first session starts, with the state `started`. It replaces the record in one move after that. The state stays `started` during every step of the run. A record that still says `started` belongs to a run that is going on, or to a runner that died. Its cost is then unknown.
 
 ### The fields of a record
 
@@ -152,6 +165,7 @@ The runner writes the record before the first session starts, with the state `st
 | `host_version` | The version that `claude --version` gave |
 | `config_sha256`, `runner_sha256` | Hashes of `arms.json`, `run_case.py` and `judge.py`, as they were used |
 | `plugin_sha256`, `case_sha256` | Hashes of the plugin copy and the case copy, taken before the session |
+| `claim_sha256` | The hash of the claim, for an arm that takes one. The record never holds its words |
 | `frozen_sha256` | The hash of the freeze file, or `null` for a run without one |
 
 | State | Meaning |
@@ -197,6 +211,106 @@ Compare the number of void runs in each arm before you compare results. An arm t
 - A missing cost is unknown, and it is never zero. A session that was stopped has no reported cost.
 - One clock covers all steps. No step starts after the deadline, and stopping a session takes about a minute at most.
 
+## The whole test
+
+Three commands run it. Each one can be stopped and started again.
+
+```
+python run_batch.py hash CASES > cases-hashes.json
+python run_batch.py arms CASES OUTPUT_FOLDER --frozen freeze.json --hashes cases-hashes.json --cap DOLLARS
+python run_batch.py investigate CASES OUTPUT_FOLDER --keys KEYS --frozen freeze.json --hashes cases-hashes.json --cap DOLLARS
+```
+
+`CASES` holds one folder for each case. The folder of a case has its layout, so the script knows its part.
+
+**The order.** Three rounds each hold one run of every case in every arm, shuffled with the seed in `arms.json`. The same cases and the same `arms.json` always give the same order. `--dry-run` prints it by counts, with a mark that changes when the order changes. It starts nothing, and it needs no cap.
+
+**The guards.** A start is refused without a freeze file, a list of hashes or a cap. The freeze file must hold `run_batch.py`, `run_starts.py`, `slots.py` and `arms.json`, and every file of the plugin that a run uses. Before each run the script compares the freeze file and the case again.
+
+**The checks of `investigate`** are a command of their own, because only they may read a key. The script takes the first seeded defect from the key of a case. It refuses a claim that does not stand exactly once in the answer. The first and the last line say how many of the six checks have a case. A missing case is not an error. The keys folder needs its own list, made with `python run_batch.py hash KEYS > KEYS/hashes.json`. No session, record or printed line shows the path of that folder, or any text of a key but the claim in the prompt.
+
+**What you see.** Each finished run prints one line with its arm, state and cost, and the counts so far. At the end, a table gives the slots, attempts and costs of each arm. No line holds a word from a case, a key or an output. `index/attempts.csv` lists every attempt with its cause and its cost, and says whether its slot was repeated.
+
+### The cap
+
+`--cap` covers all records in the output folder, over all starts and both commands. A run starts only if these three together stay within the cap:
+
+1. the cost of every attempt so far
+2. the full limit of each run that is still going on
+3. the full limit of the next run
+
+An unknown cost counts as the full limit of its run. So near the cap, fewer runs go on at the same time.
+
+**For a full batch,** 60 dollars for the arms and `investigate` together is a sensible cap. The test of starting has its own folder, and 18 dollars cover all its 60 sessions at their full limit.
+
+- Trials on placeholders of full size suggest that parts 1 and 2 and the six checks cost about 32 to 42 dollars. No real case has been run yet.
+- Three runs at the same time hold back 6 dollars. With less than that left, fewer run together. With less than 2 dollars left, the batch stops, although money is left.
+- The rest is room for repeats and for runs that cost more than usual. If every run reached its limit, the 150 slots would cost 300 dollars.
+
+A cap that proves too small loses nothing. The same command with a higher cap goes on.
+
+The host checks a run's limit between two model calls. A run can therefore pass its limit by the price of one call, and only then can the sum pass the cap. Choose a cap a little below the sum that must not be passed.
+
+### Repeats
+
+`slots.py` holds the table of causes once. A slot is repeated only for a cause outside the session, and at most three attempts are made. Every attempt counts, including one that met the usage limit.
+
+- A repeat waits until every other slot of its round had its first attempt.
+- The first run of each start goes alone. The others follow when it had no outside trouble. After an outside failure, runs go alone again.
+- A slot of a runner that died is repeated only after its session has ended. The script sees that from the events file, which a live session holds open.
+
+### Stopping and going on
+
+**To stop,** create an empty file named `stop` in the output folder. The batch starts nothing more, waits for the runs that go on, and removes the file. Ctrl+C asks for the same, but on Windows it can also reach the sessions and end them.
+
+**To go on,** give the same command again. The records are the only truth, so a finished slot never runs twice. The freeze file and the list of hashes must be the same as before. A second batch on the same output folder is refused while one is running.
+
+**If the batch was killed,** its sessions may live on for a while. The same command then ends with code 10 until they have ended. If that lasts longer than the time limit of a run, look for a `claude` process that uses no processor time. Windows was still creating it when the batch died, so it never began, and it never ends. End it by hand. Their slots run again, and each one counts with its full limit. The copies of their cases stay in the system's temporary folder, in folders whose names begin with `w-` and `p-`. Delete them afterwards.
+
+| Exit code | Meaning | What to do |
+|---|---|---|
+| 0 | Every slot is done or lost | Nothing |
+| 1 or 2 | Nothing was started. The command was refused, or it was mistyped | Read the message |
+| 3 | You asked it to stop | Give the same command to go on |
+| 4 | The batch itself broke | Give the same command. If it breaks again, read the place in the code that it names |
+| 5 | The next run could pass the cap | Give the same command with a higher cap, or leave it |
+| 6 | The usage limit of the account is reached | Wait for the time that it prints. An earlier start is refused, unless you add `--limit-lifted` |
+| 7 | The host could not sign in, or the account is on hold | Sign in, and give the same command |
+| 8 | An arm lost more slots than the protocol allows | The maintainer decides. `--allow-lost N` then goes on |
+| 9 | Two runs in a row had trouble outside the session | Look at the cause, and give the same command |
+| 10 | A session may still run and spend | End it or wait, and give the same command |
+| 11 | A run was refused before it began, such as after an update of the host | Put back what differs. `--claude` can name the frozen version of the host |
+| 12 | A run ended in a way that the table of causes does not know | Someone must read its record. Until its files are moved out of `index/`, every start is refused |
+
+After every code above 2, the finished runs are kept.
+
+### How many runs at the same time
+
+`--parallel` sets the number, and 3 is the default and the recommendation.
+
+- A killed batch loses the runs that go on. With three, that is at most three attempts, and three limits of two dollars each.
+- The cap holds back the full limit of each run that goes on, so more runs need more room under it.
+- Five sessions at the same time worked in trials. More than that was never tried.
+
+Keep the computer awake while a batch runs.
+
+## The test of starting
+
+```
+python run_batch.py hash REQUESTS > requests-hashes.json
+python run_starts.py run REQUESTS OUTPUT_FOLDER --frozen freeze.json --hashes requests-hashes.json --cap DOLLARS
+python run_starts.py count REQUESTS OUTPUT_FOLDER
+```
+
+`REQUESTS` holds one folder for each writer, with `note.md` and `requests.json`. A request that begins with `/` or `-` is refused, and the whole test with it, because the host would take it for a command or an option. Give this test an output folder of its own. The cap, the repeats, the stops and the exit codes are those of the batch, with one difference: lost sessions never stop it, because each one already counts against the bar.
+
+- **The plugin.** Each session loads the whole plugin under its real name. A description of more than 155 characters is cut there, and gets "…". A shorter one stays as it is, because a host shows it in full.
+- **What counts.** A start is a call of the Skill tool for `check`, with or without the plugin's name. A start is final. If the money, the time or the connection ends after it, the session still counts as a start. A broken rule or a wrong setup does not count.
+- **Two reasons of the judge do not apply here.** A session that starts no skill need not read the rules page. It may also call each skill that its host lists.
+- **No early stop.** A session that started `check` runs to its end. A stopped session would report no cost, and the cap would then count its full limit.
+
+Only `count` shows a result. It gives the starts of `check` and of every other skill for each list, and it counts a lost session against the bar in both. Do not run it before the results may be opened.
+
 ## What the runner cannot guarantee
 
 - **The runner is not the barrier.** The host's `--restricted` mode confines the file tools. The runner checks the events afterwards.
@@ -207,11 +321,16 @@ Compare the number of void runs in each arm before you compare results. An arm t
 - **Blinding is partial.** The marks and reply forms of the skills are recognisable, whatever the words say.
 - **Each run saves no conversation, except a two-step run.** The second step has to resume it, so the host keeps it on this computer.
 - **Hashes identify files, not behaviour.** The model behind a name can still change.
+- **The forms of some host errors were never seen live.** The stop for the usage limit follows the host's documentation. If it looks different, two such failures in a row still stop the batch with code 9.
+- **The lock and the check for a live session were tried on Windows only.** Other systems use a file lock that no trial has shown yet.
 
-## The self-test
+## The self-tests
 
 ```
 python selftest.py
+python selftest_batch.py
 ```
 
-It puts a small stand-in in place of `claude`, so it calls no model and costs nothing. It prints each result as it comes. It ends within a minute, even when a child process hangs. Exit code 1 means that a check failed or did not finish.
+Each one puts a small stand-in in place of `claude`, so it calls no model and costs nothing. It prints each result as it comes. It ends within a minute, even when a child process hangs. Exit code 1 means that a check failed or did not finish.
+
+The second one also kills a batch, takes away costs, plays a usage limit, starts two batches at once and changes the freeze in the middle. It reads every reason that `judge.py` and `run_case.py` can give, and fails if one is missing in the table of causes.

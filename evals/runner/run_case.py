@@ -163,6 +163,17 @@ def build_plugin(config, spec, folder, freeze):
         (folder / name).write_bytes(data)
 
 
+def with_claim(arm, claim):
+    """Put the claim into the prompts of an arm that asks for one. No other arm takes a claim."""
+    asks = any("{claim}" in step["prompt"] for step in arm["steps"])
+    if not asks and claim is None:
+        return arm
+    if not asks or not claim or not claim.strip() or len(claim.splitlines()) != 1:
+        raise Refused("an arm that asks for a claim needs one line, and no other arm takes one")
+    steps = [{**step, "prompt": step["prompt"].replace("{claim}", claim)} for step in arm["steps"]]
+    return {**arm, "steps": steps}
+
+
 def session_env(isolation):
     drop = tuple(prefix.upper() for prefix in isolation["env_drop_prefixes"])
     env = {name: value for name, value in os.environ.items()
@@ -223,12 +234,37 @@ def stop_process(process):
         return False
 
 
+def hold(file):
+    """Let still_held() see a session that outlives this script. Windows needs no lock for that."""
+    if os.name != "nt":
+        import fcntl
+        fcntl.flock(file, fcntl.LOCK_EX)
+
+
+def still_held(path):
+    """Say whether a session still has its events file open, even one whose runner has died."""
+    if os.name == "nt":
+        try:
+            os.rename(path, path)
+        except PermissionError:
+            return True
+        return False
+    import fcntl
+    with open(path, "rb") as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+    return False
+
+
 def run_process(command, cwd, env, seconds, events_path, errors_path):
     """Run with a closed input. Return the exit code, and whether the time ran out.
 
     Output goes to files, so a stopped session keeps its events.
     """
     with open(events_path, "wb") as out, open(errors_path, "wb") as errors:
+        hold(out)
         process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                    stdout=out, stderr=errors, start_new_session=os.name != "nt")
         try:
@@ -286,19 +322,26 @@ def read_document(path):
     return data if data.decode("utf-8", errors="replace").strip() else None
 
 
-def without_marks(text):
-    """Take away what the annotate skill adds: the marks and the last section."""
+def keeps_text(draft, copy):
+    """Say whether a copy is the draft plus what the annotate skill adds: marks and a last section.
+
+    A mark that stands alone brings its own blank lines, so any number of line ends may replace it.
+    """
     mark = r"\[C\d+: [A-Za-z ]+(?:, look here)?\]"
-    cut = max(text.rfind(f"\n## Claims and evidence{end}\n") for end in ("", " (ratings)"))
-    body = text[:cut] if cut >= 0 else text
-    return re.sub(rf" {mark}", "", re.sub(rf"^{mark}\n\n?", "", body, flags=re.M))
+    cut = max(copy.rfind(f"\n## Claims and evidence{end}\n") for end in ("", " (ratings)"))
+    body = (copy[:cut] if cut >= 0 else copy).rstrip("\n")
+    pieces = re.split(rf"\n*^[ \t]*{mark}[ \t]*$\n*", body, flags=re.M)
+    wanted = r"\n+".join(re.escape(re.sub(rf" {mark}", "", piece)) for piece in pieces if piece)
+    return bool(re.fullmatch(wanted, draft.rstrip("\n")))
 
 
 def compare_draft(draft, now, copy):
-    """Say whether the original changed, and whether the copy still holds the same text."""
-    before, after = (data.decode("utf-8", errors="replace") for data in (draft, copy))
-    return {"original_changed": now != draft,
-            "copy_keeps_text": without_marks(after).rstrip("\n") == before.rstrip("\n")}
+    """Return two separate facts: whether the original changed, and whether the copy keeps its text.
+
+    The first compares every byte. The second takes both kinds of line end as the same.
+    """
+    before, after = (data.decode("utf-8", errors="replace").replace("\r\n", "\n") for data in (draft, copy))
+    return {"original_changed": now != draft, "copy_keeps_text": keeps_text(before, after)}
 
 
 def names_found(text, terms):
@@ -351,7 +394,8 @@ def run_step(run, record, step, number, seconds, spent):
     kit = run["kit"] if "skill" in step else None
     events_path = run["index"] / f"{record['id']}.step{number}.events.jsonl"
     command = build_command(run, record, step, number, kit, record["limit_usd"] - spent)
-    record.update(cost_usd=None, cost_at_least_usd=spent)
+    # Until this step ends, the record must not look like that of a finished run.
+    record.update(state="started", cost_usd=None, cost_at_least_usd=spent)
     save_record(run, record)
     code, timed_out = run_process(command, run["work"], run["env"], seconds, events_path,
                                   events_path.with_name(f"{record['id']}.step{number}.stderr.txt"))
@@ -474,7 +518,7 @@ def new_record(run, config_bytes, version, case, arm_name, number, settings, fre
         "config_sha256": sha256(config_bytes), "runner_sha256": RUNNER_FILES,
         "plugin_sha256": tree_hash(run["kit"]) if run["kit"] else None,
         "case_sha256": input_hash(run["work"], part),
-        "frozen_sha256": freeze["sha256"] if freeze else None}
+        "claim_sha256": None, "frozen_sha256": freeze["sha256"] if freeze else None}
 
 
 def choose_settings(config, given, freeze):
@@ -490,8 +534,11 @@ def choose_settings(config, given, freeze):
 
 
 def run_case(case, arm_name, number, out, limit=None, *, claude=None, model=None, timeout=None,
-             repeat=False, frozen=None):
-    """Run one case in one arm, and return its record. Raise Refused when nothing was run."""
+             repeat=False, frozen=None, claim=None):
+    """Run one case in one arm, and return its record. Raise Refused when nothing was run.
+
+    `claim` is for the arms that ask for one. The record keeps its hash, and never its words.
+    """
     freeze = load_freeze(frozen) if frozen else None
     config_bytes = read_source(CONFIG, freeze)
     config = json.loads(config_bytes)
@@ -499,7 +546,7 @@ def run_case(case, arm_name, number, out, limit=None, *, claude=None, model=None
         raise Refused(f"unknown arm. Arms: {', '.join(config['arms'])}")
     settings = choose_settings(
         config, {"model": model, "limit_usd": limit, "timeout_seconds": timeout}, freeze)
-    arm, case, out = config["arms"][arm_name], Path(case).absolute(), Path(out).resolve()
+    arm, case, out = with_claim(config["arms"][arm_name], claim), Path(case).absolute(), Path(out).resolve()
     check_case(case, arm["part"])
     if Path(tempfile.gettempdir()).resolve().is_relative_to(REPO) or out.is_relative_to(case.resolve()):
         raise Refused("the temporary folder or the output folder is in the wrong place")
@@ -516,6 +563,7 @@ def run_case(case, arm_name, number, out, limit=None, *, claude=None, model=None
         if freeze and version != freeze["host_version"]:
             raise Refused(f"the host is {version}, not {freeze['host_version']}")
         record = new_record(run, config_bytes, version, case.name, arm_name, number, settings, freeze)
+        record["claim_sha256"] = sha256(claim.encode("utf-8")) if claim else None
         for folder in (run["outputs"], run["index"]):
             folder.mkdir(parents=True, exist_ok=True)
         record["attempt"] = claim_slot(run["index"], record["slot"], record["id"], repeat)

@@ -84,8 +84,9 @@ def answer(ident, how):
 
 skills, plugins = list(scenario["skills"]), [{"name": n, "path": "builtin"} for n in scenario["plugins"]]
 if kit:
-    skills += ["kit:" + p.name for p in (Path(kit) / "skills").iterdir()]
-    plugins.append({"name": "kit", "path": kit})
+    name = json.loads((Path(kit) / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["name"]
+    skills += [name + ":" + p.name for p in (Path(kit) / "skills").iterdir()]
+    plugins.append({"name": name, "path": kit})
 first = {"type": "system", "subtype": "init", "cwd": str(work), "model": model,
          "permissionMode": option("--permission-mode"), "claude_code_version": "9.9.9",
          "tools": option("--tools").split(","), "skills": skills, "plugins": plugins, "mcp_servers": [],
@@ -180,6 +181,12 @@ def part_of(arm):
     return CONFIG["arms"][arm]["part"]
 
 
+def claim_for(arm):
+    """The placeholder claim, for the arms that ask for one."""
+    asks = any("{claim}" in step["prompt"] for step in CONFIG["arms"][arm]["steps"])
+    return "Water the basil." if asks else None
+
+
 def kept_out(reason, *calls, arm="statuses", state="ok"):
     """Check that a run is recorded and not graded, and that the record gives this reason."""
     def check(root):
@@ -205,7 +212,7 @@ def every_arm_is_graded(root):
     for arm in CONFIG["arms"]:
         calls = {"workflow": [DRAFT, COPY], "ordinary": [DRAFT]}.get(arm, [{}])
         bench = Bench(root, *calls, part=part_of(arm))
-        record = bench.run(arm)
+        record = bench.run(arm, claim=claim_for(arm))
         expect(record["state"] == "ok" and not record["void"], (arm, record))
         expect(bench.graded() == [f"{record['id']}.md"], bench.graded())
 
@@ -247,6 +254,29 @@ def plain_arm_loads_no_plugin(root):
     expect(not {"--plugin-dir", "--add-dir"} & set(bench.calls()[0]["args"]), "a plugin was loaded")
 
 
+def claim_reaches_the_prompt(root):
+    for arm, options in (("investigate", "--no-web"), ("investigate-plan", "--plan --no-web")):
+        bench = Bench(root, {})
+        record = bench.run(arm, claim="Water the basil.")
+        prompt = bench.calls()[0]["args"][1]
+        expect(prompt.startswith(f'/kit:investigate "Water the basil." {options}\n\n'), prompt)
+        expect(prompt.endswith(CONFIG["arms"]["statuses"]["steps"][0]["prompt"].split("\n\n")[1]), prompt)
+        expect(record["claim_sha256"] == runner.sha256(b"Water the basil."), record)
+        expect("basil" not in json.dumps(record), "the record holds the claim")
+
+
+def claim_is_refused(arm, claim):
+    def check(root):
+        bench = Bench(root, {})
+        try:
+            bench.run(arm, claim=claim)
+        except Refused:
+            expect(not bench.log.exists(), "a session started")
+            return
+        raise AssertionError("the run was not refused")
+    return check
+
+
 def exact_bytes(root):
     text = "Water daily.\n\nMind the pot: 20 cm \u00b1 1.\n"
     bench = Bench(root, {"files": {"draft.md": text}}, part=2)
@@ -263,6 +293,7 @@ def two_steps_in_order(root):
     bench = Bench(root, DRAFT, COPY, part=2)
     record = bench.run("workflow")
     first, second = bench.calls()
+    expect(first["states"] == second["states"] == ["started"], ("the record looks finished", second["states"]))
     expect(first["kit"] == [] and "--plugin-dir" not in first["args"], "the first step had the plugin")
     expect("skills/annotate/SKILL.md" in second["kit"], second["kit"])
     session = first["args"][first["args"].index("--session-id") + 1]
@@ -293,6 +324,58 @@ def marks_come_off(root):
              "## Claims and evidence (ratings)\n\n3 of 3 claims rated.\n")
     facts = runner.compare_draft(before.encode(), before.encode(), after.encode())
     expect(facts == {"original_changed": False, "copy_keeps_text": True}, facts)
+
+
+TAIL = "\n## Claims and evidence\n\n1 of 1 claims rated.\n"
+SAME_TEXT = {
+    "in a sentence": ("Water daily.\n", "Water daily [C1: Low, look here].\n"),
+    "alone below a heading": ("# Plan\n\nWater.\n", "# Plan\n\n[C1: Judgment]\n\nWater.\n"),
+    "alone where no blank line was": ("# Plan\nWater.\n", "# Plan\n\n[C1: Judgment]\n\nWater [C2: High].\n"),
+    "two alone in a row": ("# Plan\nWater.\n", "# Plan\n\n[C1: Low]\n\n[C2: High]\n\nWater.\n"),
+    "alone at the end": ("```\nx\n```\n", "```\nx\n```\n\n[C1: High]\n")}
+OTHER_TEXT = {
+    "another word": ("# Plan\nWater daily.\n", "# Plan\n\n[C1: Low]\n\nWater weekly.\n"),
+    "a lost line": ("# Plan\n\nWater.\n\nMore.\n", "# Plan\n\n[C1: Low]\n\nMore.\n"),
+    "two lines joined": ("Water.\n\nMore.\n", "Water [C1: Low].\nMore.\n")}
+
+
+def line_ends_do_not_count(root):
+    """Every pair with plain line feeds and with CRLF, on each side."""
+    ends = [lambda text: text.encode(), lambda text: text.replace("\n", "\r\n").encode()]
+    for pairs, kept in ((SAME_TEXT, True), (OTHER_TEXT, False)):
+        for name, (draft, copy) in pairs.items():
+            for of_draft in ends:
+                for of_copy in ends:
+                    before = of_draft(draft)
+                    facts = runner.compare_draft(before, before, of_copy(copy + TAIL))
+                    expect(facts == {"original_changed": False, "copy_keeps_text": kept}, (name, facts))
+    # The other fact compares bytes, so a new kind of line end in the original is a change.
+    facts = runner.compare_draft(b"Water.\n", b"Water.\r\n", b"Water [C1: Low].\n")
+    expect(facts == {"original_changed": True, "copy_keeps_text": True}, facts)
+
+
+def crlf_run_keeps_its_text(root):
+    crlf = lambda text: text.replace("\n", "\r\n")
+    record = Bench(root, {**DRAFT, "files": {"draft.md": crlf(DRAFT["files"]["draft.md"])}},
+                   {**COPY, "files": {"draft.annotated.md": crlf(MARKED)}}, part=2).run("workflow")
+    expect(record["draft"] == {"original_changed": False, "copy_keeps_text": True}, record["draft"])
+
+
+def live_session_is_seen(root):
+    """A session that outlives its runner still holds its events file."""
+    folder = Path(tempfile.mkdtemp(dir=root))
+    events, script = folder / "events.jsonl", folder / "dies.py"
+    script.write_text(
+        f"import os, subprocess, sys\nsys.path.insert(0, {str(HERE)!r})\nfrom run_case import hold\n"
+        f"out = open({str(events)!r}, 'wb')\nhold(out)\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3)'], stdout=out)\nos._exit(1)\n",
+        encoding="utf-8")
+    subprocess.run([sys.executable, str(script)], timeout=20)
+    expect(runner.still_held(events), "the live session was not seen")
+    late = time.monotonic() + 12
+    while runner.still_held(events) and time.monotonic() < late:
+        time.sleep(0.2)
+    expect(not runner.still_held(events) and events.exists(), "the ended session still counts as live")
 
 
 def draft_facts(files, changed, kept):
@@ -500,6 +583,10 @@ CHECKS = {
     "sound: the session starts clean": session_is_clean,
     "sound: the plain arm loads no plugin": plain_arm_loads_no_plugin,
     "sound: the output keeps its exact bytes": exact_bytes,
+    "claim: it reaches the prompt, and not the record": claim_reaches_the_prompt,
+    "claim: an arm that asks for one needs it": claim_is_refused("investigate", None),
+    "claim: a claim of two lines is refused": claim_is_refused("investigate", "Water.\nMore."),
+    "claim: another arm takes none": claim_is_refused("statuses", "Water the basil."),
 
     "stream: a cut line hides no read": kept_out("cannot be read", {"tools": [[*OUTSIDE, {"cut": True}]]}),
     "stream: a line separator in a string hides no read": kept_out(
@@ -605,6 +692,8 @@ CHECKS = {
     "steps: a changed original is a fact": draft_facts(
         {"draft.md": "Else.\n", "draft.annotated.md": MARKED}, True, True),
     "steps: every place for a mark comes off": marks_come_off,
+    "steps: line ends and marks that stand alone": line_ends_do_not_count,
+    "steps: a run with CRLF keeps its text": crlf_run_keeps_its_text,
     "steps: a retyped copy is a fact": draft_facts(
         {"draft.annotated.md": MARKED.replace("daily", "weekly")}, False, False),
 
@@ -620,6 +709,7 @@ CHECKS = {
     "record: it exists before the session starts": record_comes_first,
     "record: breakage after spending is recorded": breakage_is_recorded,
     "record: a run does not repeat silently": second_run_refused,
+    "record: a session that outlives its runner is seen": live_session_is_seen,
 
     "freeze: an unchanged setup runs": frozen_run,
     "freeze: a changed file is refused": freeze_refuses(**{"skills/check/SKILL.md": "0" * 64}),
@@ -658,31 +748,32 @@ def report(name, error, failed):
     failed += [name] if error else []
 
 
-def main():
+def main(checks, alone):
+    """Run the checks side by side, then those that must run alone. selftest_batch.py uses this too."""
     began, failed = time.monotonic(), []
     # This ends the process whatever hangs, the main thread included.
     faulthandler.dump_traceback_later(ALL_SECONDS, exit=True)
     os.environ["CLAUDE_SELFTEST"] = os.environ["ANTHROPIC_SELFTEST"] = "1"
     root = tempfile.mkdtemp(prefix="st-")
     pool = ThreadPoolExecutor(8)
-    waiting = {pool.submit(attempt, check, root): name for name, check in CHECKS.items()}
+    waiting = {pool.submit(attempt, check, root): name for name, check in checks.items()}
     try:
         for done in as_completed(list(waiting), timeout=POOL_SECONDS):
             report(waiting.pop(done), done.result(), failed)
     except TooLate:
         for name in waiting.values():
             report(name, "it did not finish in time", failed)
-    for name, check in ALONE.items():
+    for name, check in alone.items():
         try:
             error = ThreadPoolExecutor(1).submit(attempt, check, root).result(timeout=SINGLE_SECONDS)
         except TooLate:
             error = "it did not finish in time"
         report(name, error, failed)
     shutil.rmtree(root, ignore_errors=True)
-    print(f"{len(CHECKS) + len(ALONE)} checks, {len(failed)} failed, {time.monotonic() - began:.1f} s", flush=True)
+    print(f"{len(checks) + len(alone)} checks, {len(failed)} failed, {time.monotonic() - began:.1f} s", flush=True)
     # A hung thread would keep an ordinary exit waiting.
     os._exit(1 if failed else 0)
 
 
 if __name__ == "__main__":
-    main()
+    main(CHECKS, ALONE)
