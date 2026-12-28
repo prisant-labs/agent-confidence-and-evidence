@@ -20,7 +20,7 @@ Then write `requests.json`, with 30 requests in two lists of 15.
 - 3 ask a new question that nothing in the request answers.
 - 3 use a word such as "sure", "check", "confident" or "evidence" in another sense.
 
-Every request must belong clearly to one list. Use many ways of asking, from very short to three sentences. Do not name a tool, a command or a skill. Use no real person, company or product, and no text from a real conversation. Do not ask for confidence marks to be added to a document.
+Every request must belong clearly to one list. Use many ways of asking, from very short to three sentences. No request begins with `/` or `-`. Do not name a tool, a command or a skill. Use no real person, company or product, and no text from a real conversation. Do not ask for confidence marks to be added to a document.
 
 `requests.json` has this form:
 

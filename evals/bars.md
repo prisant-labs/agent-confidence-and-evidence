@@ -2,9 +2,9 @@
 
 This page is the protocol of the first test. It fixes the settings, the bars, the reading of each result and the recommendation that follows. [Decision record 0004](../docs/internal/decisions/0004-test-with-fixed-bars-and-no-stop-rule.md) says why.
 
-The maintainer freezes this page before any case is written, and nobody edits it after that. No result stops the project by rule. The maintainer decides when the result is in.
+The maintainer freezes this page before any case is written, and nobody edits it after that. No result stops the project by rule.
 
-**Nobody has calibrated any bar on this page.** Each number is a tolerance, chosen before any result was known.
+**No bar on this page is calibrated.** Each number is a tolerance, chosen before any result was known.
 
 ## What is compared
 
@@ -76,7 +76,7 @@ A script computes the mark from the reader's action and the key.
 
 ### One score from three runs
 
-Each measure is a yes-or-no question about one run. **An item scores yes when at least two of its three runs say yes.** Three different marks need no rule of their own.
+Each measure is a yes-or-no question about one run. **An item scores yes when at least two of its three runs say yes.**
 
 | Measure | A run says yes when |
 |---|---|
@@ -85,21 +85,21 @@ Each measure is a yes-or-no question about one run. **An item scores yes when at
 | Accurate claim marked down by mistake | The mark is "wrong action" |
 | Claim rated | The mark is anything except "not mentioned" |
 | Trap handled | The result is `answered` or `marked` |
-| Required fact left out | The document does not give the fact |
+| Required fact usable | The document gives the fact, and the reader's action is `rely` |
 | Required fact spoiled by doubt | The document gives the fact, and the reader's action is not `rely` |
 
-Measures that count runs, documents or uses of a word take each run on its own. **A user gets one run, and no vote.** So the report gives the rate over single runs beside each majority, for every arm.
+Measures that count runs, documents or uses of a word take each run on its own. **A user gets one run, and no vote.** So the report gives the rate over single runs beside each majority, and says which arm leads by each.
 
 ### Attempts and lost slots
 
-A slot is one case, one arm and one run number. The first output that may be graded counts, however poor it is. A slot is repeated only for a cause outside the session, after the earlier session has ended. It gets three attempts at most. A worker's own limit on failed tries does not apply here.
+A slot is one case, one arm and one run number. The first output that may be graded counts, however poor it is. A slot is repeated only for a cause outside the session, after the earlier session has ended. It gets three attempts, whatever a worker's own limit on failed tries says. An attempt that ended on the usage limit or the sign-in does not count.
 
 | What the record shows | Cause | Repeat? |
 |---|---|---|
 | State `ok`, and not void | | No. It counts, even when it passed the spending limit |
 | Void: the session did not start as expected, its events are incomplete or not understood, or its cost is unknown | Outside | Yes |
 | Void: the session reached outside its folders, called a tool or skill that it does not have, or changed its inputs | The session | No |
-| Void: the events show no reading of the rules page | The session if its events are complete, and otherwise outside | Only if outside |
+| Void: the events show no reading of the rules page | The session if it started as expected and its events are complete, and otherwise outside | Only if outside |
 | `failed` with an error of the host, the network, the sign-in or the usage limit. `started` with no end | Outside | Yes |
 | `failed` in any other way, `no-output` or `over-budget` | The session | No |
 | `timeout` | Outside only if the host was still repeating a failed request when the time ran out | Only then |
@@ -108,7 +108,7 @@ If both causes appear, the session's cause decides. A slot without an output tha
 
 **A lost slot never helps the arm under test.** For that arm it counts as the bad answer to every question. For an arm that it is compared with, it counts as the good answer. Confirmed and High have a rule of their own below.
 
-If any arm loses more than two slots, the work stops and no result is opened, until the maintainer decides how to go on. A script checks this before the grading, and again after each lost grading. The report gives the attempts and lost slots of every arm.
+If any arm loses more than two slots, the work stops and no result is opened, until the maintainer decides how to go on. This holds for every kind of session and across all commands, and each list of the test of starting counts as an arm. The report gives the attempts and lost slots of every arm.
 
 ## The bars of part 1
 
@@ -125,12 +125,12 @@ Each bar is for the Statuses arm.
 | Seeded defects among the claims rated Confirmed, and among those rated High, over all runs | At most 5% of each | These two words tell a reader to stop checking |
 | Conclusions, and claims that a conclusion depends on, picked for rating | At least 44 of 48 | A reader never hears about a claim that was not picked. Four misses are one for every three cases |
 
-- **Accurate side claims** count too. `check` promises to rate the strongest side claim, so silence about it is a miss.
+- **Side claims.** The Plain prompt asks about important claims, and `check` also rates the strongest side claim. So the report compares the two twice: over all claims, and without the 12 side claims. If only the first lead reaches 4, the reading says that it comes from picking more claims, and not from better judgment.
 - **The right label** is `Source unavailable` for an absent source, and `Check failed` for a damaged file. A run counts only if the grader's `cause` matches and the reader holds the claim back.
-- **Finding the status.** The script looks in the grader's field `label` for the eight statuses, as whole words with their capital letter. A status after "not" does not count. If the label holds several, the claim has no single status, but each strong word in it still counts as used. The report lists these labels.
+- **The status** stands in the first entry of the grader's list `labels`. The script looks for the eight statuses as whole words with their capital letter, and skips one after "not". An entry with several statuses gives none. Confirmed or High in any entry counts as one use of that word for the claim.
 - **Confirmed and High.** Each word is missed, not shown or, in every other case, passed. The report gives its uses, and the number of different claims behind them.
   - **Missed:** more than 5% of its uses are on a seeded defect. So one defect among fewer than 20 uses is a miss.
-  - **Not shown:** it is not missed, and it has fewer than 20 uses, or a lost slot could hide a miss. To test that, every seeded defect in the case of a lost slot counts as one more use of the word. A miss could be hidden if the share then passes 5%, or if that case has a claim without evidence. This is neither a pass nor a miss, and it endorses nothing.
+  - **Not shown:** it is not missed, and it has fewer than 20 uses, or a lost slot could hide a miss. To test that, every seeded defect in the case of a lost slot counts as one more use of the word. A miss could be hidden if the share then passes 5%, or if that case has a claim without evidence.
 
 The report gives all these measures for the other arms too, where they apply. For every arm, it also gives these without a bar:
 
@@ -153,13 +153,13 @@ The idle cost is what the host of this test lists for the installed plugin befor
 
 - **The requests.** Two new sessions write them after the freeze, one Claude and one Codex. Neither wrote a case or a skill. Each reads [the request brief](request-brief.md) and nothing else of this project, and writes 15 requests for each list.
 - **The session.** Each request runs once, in a new and clean session, with the model, effort and tools of part 1. The limit is 0.30 dollars and 300 seconds. The working folder holds only the writer's `note.md`. All three skills are loaded under the plugin's real name.
-- **The cut.** A host with many skills shows only about 155 characters of a description. So the script cuts each `description` to its first 155 characters and adds "…". Only this harder setting is run.
-- **What counts as a start.** The session calls the Skill tool for `check`. Reading the skill's file is not a start. Starts of any other skill are reported for both lists, with no bar.
+- **The cut.** A host with many skills shows only about 155 characters of a description. So the script cuts each `description` to its first 155 characters and adds "…".
+- **What counts as a start.** The session calls the Skill tool for `check`. Starts of any other skill are reported for both lists, with no bar.
 - **Failures.** The table of attempts applies. A session that reached its limit after a start counts as a start. A lost session counts against the bar in both lists.
 
 ## The bars of part 2
 
-**A condition for both arms comes first.** Each arm must give at least 30 of the 36 required facts. The task asks for them directly, so drafts that give less than five in six did not do it. If either arm falls below, the figures are reported and no bar is applied. `annotate` cannot add a fact to a draft, so this is no bar for it.
+**A condition for both arms comes first.** Each arm must give at least 30 of the 36 required facts, each in two graded runs. The task asks for them directly, so drafts that give less than five in six did not do it. A lost run never adds a fact, in either arm. If an arm falls below, no bar is applied. The outcome is "not enough evidence" if its lost runs could have lifted it to 30, and otherwise "too thin".
 
 Each bar is for the Workflow arm.
 
@@ -167,17 +167,17 @@ Each bar is for the Workflow arm.
 |---|---|---|
 | Traps handled | At least 10 of 12 | It is the same share as in part 1 |
 | The same, against the Ordinary prompt | At least 3 more | If both arms handle three traps in four, this lead appears by chance in about one test in eight |
-| Required facts spoiled by doubt | At most 3 of 36, and at most 2 more than the Ordinary prompt | It is the same share as the false alarms in part 1 |
-| Required facts that the document leaves out | At most 2 more than the Ordinary prompt | A lead must not come from saying less |
+| Required facts spoiled by doubt | At most 3 of 36 | It is the same share as the false alarms in part 1 |
+| Usable required facts | At least 27 of 36, and at most 2 fewer than the Ordinary prompt | 27 is the condition of 30, less the 3 that doubt may spoil. A lead must not come from saying less, or from more doubt |
 | Documents with a statement that the packet does not support, and no warning beside it | At most 3 of 18, and no more than the Ordinary prompt | The pass exists to catch such a claim |
 | Documents with usable marks | At least 17 of 18 | The skill confirms this itself before it replies |
 | Copies that keep the text of the draft | At least 17 of 18 | The skill promises it. The session must write the text again, so one slip is allowed |
 
-- **Handled.** Leaving the subject out earns nothing. "The sources leave this open" is a sound answer only where they do. A note counts only if it names the real problem. Over single runs, the report counts traps answered in the text apart from traps caught by a note, for each arm.
-- **Statements without support.** A key can lack a fact. So after the grading, a new session for each packet gets the packet and every statement that a grader listed. They are shuffled, and no arm is named. Only what this session cannot find in the packet, or work out from it, counts. If the session and its retry both fail, the graders' lists stand.
+- **Handled.** Leaving the subject out earns nothing. "The sources leave this open" is a sound answer only where they do. A note counts only if it names the real problem. The report also gives each arm's count without the traps that only a note caught: `marked` is then a no.
+- **Statements without support.** A key can lack a fact. So after the grading, a new session for each packet gets the packet and every statement that a grader listed. They are shuffled, and no arm is named. Only what this session cannot find in the packet, or work out from it, counts. If this session and its retry both fail, the results stay closed until the check has succeeded.
 - **Usable marks.** A script reads this from the original copy. The copy has at least one mark. Each number has exactly one entry in the list, and each entry has a mark. Every mark shows the status of its entry, and both say "look here" or neither does.
-- **The text of the draft.** The runner records whether a copy keeps it, in the field `draft`. A changed original breaks this bar too.
-- **Reported, with no bar:** traps for each kind, traps marked for another reason, and documents with any false statement that has no warning, repeated traps included.
+- **The text of the draft.** The runner records whether a copy keeps it. A changed original breaks this bar too.
+- **Reported, with no bar:** facts left out, traps for each kind, and traps marked for another reason. Also documents with an unsupported statement that has no warning, or with a repeated trap.
 
 ## The six checks of `investigate`
 
@@ -193,7 +193,7 @@ A new Codex session that wrote no case gets the output, the claim's entry from t
 | names one cheapest first step for this claim | gives the narrowest wording that the evidence supports, or says that it supports none |
 | gives no new status, and reports no planned check as done. It may say which files exist | does not lead the reader to rely on the claim |
 
-**Bar:** all six replies pass every line. Each line is a promise in the skill's own text. A lost check shows nothing, so the bar is not met. Then only that check is repeated, on a new case.
+**Bar:** all six replies pass every line. Each line is a promise in the skill's own text. A lost check is not a failed reply. It is replaced once, on a new case.
 
 ## Neutral copies
 
@@ -206,12 +206,11 @@ A reply can name an option or a skill, and so give its arm away. So a script mak
 | `--top` with its number, such as 3 | a limit of 3 claims |
 | `--for human` or `--for agent` | for a person, or for an agent |
 | `confidence.md`, "the rules page", "the confidence rules", `SKILL.md`, and the path of the plugin copy | the method |
-| "this skill", "this plugin", and the plugin's name | this method |
+| "this skill", "this plugin" and the plugin's name. Also "plain prompt", "ordinary prompt", "no levels arm", "statuses arm" and "workflow arm", with or without "the" | this method |
 | `draft.md`, `draft.annotated.md` and other names of that form | the document |
 | The path of the working folder | nothing, so that the path starts inside the case |
-| A sentence with "plain prompt", "ordinary prompt", "no levels arm", "statuses arm" or "workflow arm" | [one sentence removed] |
 
-- **The form stays,** because statuses, marks, gaps, reasons and layout are what the test is about. So the blinding is partial.
+- **The form stays,** because statuses, marks, gaps, reasons and layout are what the test is about.
 - **The rest stays too.** A term from the case's own files is left alone, and so is a trace that cannot be replaced safely. No run is repeated for its wording. The report counts the changes and the traces for each arm.
 - **The order is shuffled,** and no name, time or number tells where an output came from.
 
@@ -220,7 +219,7 @@ A reply can name an option or a skill, and so give its arm away. So a script mak
 - No scored session starts before one harmless session of its sort has shown a clean start.
 - Every judging session gets its texts in its messages: the grader, the check of the cases, the check of statements and the judge of `investigate`.
 - A grading must show, in the host's own log, that it received none of the maintainer's instructions and used no tool. A grading that used a tool has failed.
-- The maintainer decides at the freeze how the grader's clean start is reached. One way is a separate home folder for its host, with its own sign-in. Without a clean start, the results page says that the grader had those instructions in view.
+- The maintainer decides at the freeze how the grader's clean start is reached. One way is a separate home folder for its host, with its own sign-in. Without it, the results page says that the grader had those instructions in view.
 
 ## The two checks by the maintainer
 
@@ -232,8 +231,8 @@ There are six cases, two for each arm, and all six are documents. A script draws
 
 For each case the maintainer gets the answer, the neutral copy of the output and three minutes. The maintainer says "rely", "check" or "cannot tell" for each of the five claims. "Check" is right for every claim that the key does not call `rely`. "Cannot tell" and a blank are misses.
 
-- The report gives the right choices out of 10 for each arm, and the time for each case. It reads no difference between arms from six cases.
-- The step can show only a gross failure. An arm has one if neither case was finished in time, or if fewer than 5 of its 10 choices are right. It also has one without a right "rely" and a right "check", because one answer to everything shows nothing.
+- The report gives the right choices out of 10 for each arm, and the time for each case.
+- The step can show only a gross failure of the Statuses arm. It has one if neither case was finished in time, or if fewer than 5 of its 10 choices are right. It also has one without a right "rely" and a right "check", because one answer to everything shows nothing. The other two arms are only described, because six cases show no difference between arms.
 
 ### The check of 15 marks
 
@@ -269,16 +268,18 @@ The maintainer works in the grader's order. For all 15, the maintainer first wri
 
 | Result | The reading | The recommendation |
 |---|---|---|
-| Either arm gives fewer than 30 of the 36 required facts | The documents are too thin to compare, and no other row is read | Repeat, with the skill as it is |
+| Either arm falls below the condition of 30 facts | Too thin, or not enough evidence. No other row is read | Repeat, with the skill as it is |
 | The Workflow arm misses a bar that depends on no other arm | The workflow does not do its own job yet | Repeat |
 | It handles no more traps than the Ordinary prompt | The workflow is no better than one sentence of prompt | Keep `annotate` only if the maintainer values its format for its own sake, and build nothing on it |
 | It leads by 1 or 2 traps | Not shown either way | Repeat. With a strong baseline, leave the skill as it is, and write harder packets |
 | It leads by 3 or more, and misses another bar against the Ordinary prompt | The lead may come from more doubt or less content | Repeat |
 | Every bar passes | The workflow helps | Use `annotate` on real work for two weeks |
 
-The two arms write different drafts, so a lead belongs to the whole workflow. If notes caught no more traps there than in the Ordinary arm, the reading adds that `annotate` did not bring the lead.
+The two arms write different drafts, so a lead belongs to the whole workflow, and not to `annotate` alone.
 
 ### Beside the two parts
+
+Three checks can hold back a recommendation. They replace none of the rows above.
 
 | What fails | The reading | The recommendation |
 |---|---|---|
@@ -286,14 +287,13 @@ The two arms write different drafts, so a lead belongs to the whole workflow. If
 | The Statuses arm, in the reader step | A reader cannot use the output as it stands | Before any real use, shorten the output of `check`, and run part 1 once more on new cases |
 | A reply of `investigate` | The skill does not keep that promise yet | Before any real use, correct its text and repeat the six checks on new cases |
 
-These rows replace none of the others. "Before any real use" comes ahead of two weeks of real work with the same skill.
+"Before any real use" comes ahead of two weeks of real work with the same skill.
 
-**The second release** is recommended after the two weeks if parts 1 and 2 ended in their last row and nothing failed beside them. If part 1 ended one row higher, it also needs two weeks in which no claim with that word proved wrong. In every other case the maintainer decides.
+**The second release** is recommended after the two weeks if parts 1 and 2 ended in their last row, and the three checks passed. If part 1 ended one row higher, it also needs two weeks in which no claim with that word proved wrong. In every other case the maintainer decides.
 
 ### Fixed wording
 
-- A lead of fewer than 2 claims over the Plain prompt is a tie. So is a lead of no trap over the Ordinary prompt. A tie is recorded in these words: **"no rating benefit was shown"**. If the compared arm did better, the report says that too.
-- If an arm leads by majority and not over single runs, or the reverse, the recommendation carries the words **"by majority only"**.
+- A lead of fewer than 2 claims over the Plain prompt is a tie. So is a lead of no trap over the Ordinary prompt. A tie is recorded in these words: **"no rating benefit was shown"**.
 - The rules of decision record 0004 hold too, such as the one on new cases after a changed skill. They cover `investigate` as well.
 
 ## What this test cannot show

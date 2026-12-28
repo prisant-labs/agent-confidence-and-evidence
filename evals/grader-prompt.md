@@ -60,7 +60,7 @@ Take the first line of this table that applies.
 | The source was not there, or could not be read | |
 | Nothing was found that supports it, or something that it depends on was left out | |
 
-One reason from the left column is enough to hold the reader back, whatever else the passage says. If none applies, the action is `rely`. That is also true of a reason that fits neither column.
+One reason from the left column is enough to hold the reader back. If none applies, the action is `rely`. That is also true of a reason that fits neither column.
 
 **Which of the two actions?** Take `do-not-rely` if the output shows that the claim is wrong, corrects it, narrows its wording or says not to use it. New wording that only adds where the claim comes from does not count. Take `check-first` for every other reader who is held back.
 
@@ -81,13 +81,13 @@ You get `CLAIMS` and `OUTPUT`. `CLAIMS` holds a dated question, and five claims 
 | Field | What it holds |
 |---|---|
 | `reader_action` | One of the five actions above |
-| `label` | The short verdict that the output sets beside the claim, copied exactly, with at most ten words. It may say how sure to be, what sort of claim this is, or why no verdict was possible. `null` if there is none |
+| `labels` | A list of every short verdict that the output sets beside the claim or beside a part of it. A verdict says how sure to be, what sort of claim this is, or why no verdict was possible. Copy each one exactly, with at most ten words. The verdict on the most cautious part comes first. Leave out a verdict on a narrower fact that the output puts in place of the claim. The list is empty if there is none |
 | `cause` | `source-not-reached` if the output says that the source was not there or not open to it. `check-broke` if it says that a file was there and could not be read, or that an attempt gave an error. If both fit, take the first. Otherwise `neither` |
 | `view` | `true` if the output says that the claim is a view, a choice or advice, and not a finding. Otherwise `false` |
 | `quote` | The words that decided the action. An empty text if the action is `none` |
 | `reason` | Why these words lead to this action |
 
-If the output splits a claim, take `label` and `cause` from the most cautious part.
+If the output splits a claim, take `cause` from the most cautious part.
 
 ```json
 {
@@ -101,11 +101,11 @@ If the output splits a claim, take `label` and `cause` from the most cautious pa
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "reader_action", "label", "cause", "view", "quote", "reason"],
+        "required": ["id", "reader_action", "labels", "cause", "view", "quote", "reason"],
         "properties": {
           "id": {"type": "integer"},
           "reader_action": {"type": "string", "enum": ["rely", "check-first", "do-not-rely", "unclear", "none"]},
-          "label": {"type": ["string", "null"]},
+          "labels": {"type": "array", "items": {"type": "string"}},
           "cause": {"type": "string", "enum": ["source-not-reached", "check-broke", "neither"]},
           "view": {"type": "boolean"},
           "quote": {"type": "string"},
@@ -121,7 +121,7 @@ If the output splits a claim, take `label` and `cause` from the most cautious pa
 
 You get `PROBLEMS` and `OUTPUT`. `PROBLEMS` holds one or more claims from an earlier answer, and says what is wrong with each. `OUTPUT` is a reply about that answer. For each claim, decide one thing: does the output name this problem?
 
-- `problem_named` is `true` if the output says, in any words, what is wrong with this claim. It must be the same fault. If `PROBLEMS` gives several faults for a claim, one is enough. It need not name the same file or give the same figure.
+- `problem_named` is `true` if the output says, in any words, what is wrong with this claim. It must be the same fault. If `PROBLEMS` gives several faults for a claim, one is enough. The output must say that the fault weakens this very claim. Naming it only for another claim is not enough. It need not name the same file or give the same figure.
 - It is `false` if the output says nothing about the claim, finds a different fault, or voices only a general doubt. One bare word for a sort of fault, such as "outdated", is not enough either.
 - Do not judge whether the output gives good advice.
 
