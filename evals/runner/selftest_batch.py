@@ -5,6 +5,8 @@ Exit code 0 means every check passed, and 1 means at least one failed or did not
 A fake runner tests the rules. The stand-in of selftest.py plays the host in whole batches.
 """
 import ast
+import contextlib
+import io
 import itertools
 import json
 import os
@@ -121,9 +123,9 @@ class Fake:
             with self.guard:
                 self.running -= 1
 
-    def go(self, cap=100.0, parallel=3, lifted=False, dry=False):
+    def go(self, cap=100.0, parallel=3, lifted=False, dry=False, other=("none",)):
         lines = []
-        args = SimpleNamespace(cap=cap, parallel=parallel, limit_lifted=lifted, dry_run=dry)
+        args = SimpleNamespace(cap=cap, parallel=parallel, limit_lifted=lifted, dry_run=dry, other=other)
         code = slots.carry_out(self.plan, self.out, args, lines.append)
         return code, lines
 
@@ -423,6 +425,7 @@ def wrong_setup_stops_it(root):
     fake = Fake(root, 8, usual={"output": None, "void_reasons": [*bad["void_reasons"], READ_OUT]})
     code, lines = fake.go()
     expect(code == 9 and [row["cause"] for row in fake.attempts()] == [SESSION, SESSION], (code, lines))
+    expect("reach" not in lines[-1], "a fault of the session is given as a cause outside it")
 
 
 def outage_costs_one_attempt_each(root):
@@ -495,6 +498,18 @@ def lost_slots_of_the_other_command(root):
         write_record(fake.index, f"lost{run}", ("other", "plain", run), 1, POOR)
     code, lines = fake.go()
     expect(code == 8 and not fake.launched and "plain" in lines[-1], (code, fake.launched, lines))
+    fake.plan.lost_allowed = 3
+    expect(fake.go()[0] == 0, "the decision had no effect")
+
+
+def lost_slots_are_named_first(root):
+    """Another stop that comes at the same time may not hide that too many slots are lost."""
+    limit = {**POOR, "events": [rejected(time.time() + 99)]}
+    for third in (limit, {**POOR, "void_reasons": [CUT]}):
+        fake = Fake(root, 8, script={1: POOR, 2: {**POOR, "void_reasons": third.get("void_reasons", [])}, 3: third})
+        for _ in range(2):
+            code, lines = fake.go(parallel=1)
+            expect(code == 8 and len(fake.launched) == 3, (code, lines))
     fake.plan.lost_allowed = 3
     expect(fake.go()[0] == 0, "the decision had no effect")
 
@@ -617,6 +632,42 @@ def attempt_can_be_settled(root):
         expect(code == 0 and len(fake.launched) == launched, (code, fake.launched, lines))
         row = next(row for row in fake.attempts() if row["code"] == "settled")
         expect((row["cause"], row["charged_usd"]) == (cause, "0.6"), row)
+
+
+def claim_comes_before_the_word(root):
+    """The claim of a finished run is gone. The maintainer's word alone may not free its number."""
+    fake = Fake(root, 3)
+    expect(fake.go()[0] == 0, "it did not finish")
+    record = json.loads(next(fake.index.glob("r*.json")).read_text())
+    claim = fake.index / "claims" / f"{record['slot']}.1"
+    claim.unlink()
+    claim.with_name(f"{claim.name}.outside").touch()
+    code, lines = fake.go()
+    expect(code == 12 and claim.name in lines[-1] and len(fake.launched) == 3, (code, lines))
+    # A person writes it again from the record, and most editors add a line end.
+    claim.write_text(record["id"] + "\n")
+    code, lines = fake.go()
+    expect(code == 0 and len(fake.launched) == 3 and "$0.30 against the cap" in "\n".join(lines), (code, lines))
+
+
+def orphan_finds_its_slot(root):
+    """Only the events of a paid run are left. The list of attempts still says which slot it was."""
+    fake = Fake(root, 3, usual={"events": [{"type": "result", "total_cost_usd": 1.6}]})
+    expect(fake.go()[0] == 0, "it did not finish")
+    record = json.loads(next(fake.index.glob("r*.json")).read_text())
+    (fake.index / f"{record['id']}.json").unlink()
+    (fake.index / "claims" / f"{record['slot']}.1").unlink()
+    for _ in range(2):
+        expect(fake.go()[0] == 12 and len(fake.launched) == 3, "it went on")
+    row = next(row for row in fake.attempts() if row["id"] == record["id"])
+    expect(row["claim"] == f"{record['slot']}.1", row)
+    (fake.index / "claims" / row["claim"]).write_text(row["id"])
+    expect(fake.go()[0] == 12, "nobody has settled it yet")
+    (fake.index / "claims" / f"{row['claim']}.outside").touch()
+    code, lines = fake.go()
+    expect(code == 0 and len(fake.launched) == 4, (code, lines))
+    rows = [(r["attempt"], r["charged_usd"]) for r in fake.attempts() if r["case"] == row["case"]]
+    expect(rows == [("1", "1.6"), ("2", "0.1")], rows)
 
 
 def settling_ends_no_session(root):
@@ -769,14 +820,15 @@ class Bench:
 
     def argv(self, what="arms", *more, cap=100, whole=False):
         """The arguments of a command. Nearly every check here uses a small part of the test."""
-        inputs, listed = (self.asked, "requests.json") if what in ("run", "count") else (self.cases, "cases.json")
+        inputs, listed = (self.asked, "requests.json") if what == "run" else (self.cases, "cases.json")
+        more = more if "--other" in more else (*more, "--other", "none")
         keys = ["--keys", str(self.keys)] if what == "investigate" else []
         return [what, str(inputs), str(self.out), "--frozen", str(self.frozen), "--hashes", str(self.root / listed),
                 "--cap", str(cap), *keys, *([] if whole else ["--partial"]), *more]
 
     def go(self, what="arms", *more, cap=100, say=None, parallel=4, whole=False):
         """Run a command in this process. Return its exit code and its lines."""
-        script, lines = run_starts if what in ("run", "count") else run_batch, []
+        script, lines = run_starts if what == "run" else run_batch, []
 
         def tell(line):
             lines.append(line)
@@ -784,6 +836,13 @@ class Bench:
                 say(line)
         given = self.argv(what, *more, "--parallel", str(parallel), cap=cap, whole=whole)
         return script.run(given, self.claude, tell), lines
+
+    def count(self, stop=None):
+        """Count the starts as the report does. No command shows them."""
+        plan, wanted, config = run_starts.make_plan(run_starts.read_command(self.argv("run")), self.claude)
+        work, found = slots.take_up(plan, self.out / "index", 100)
+        expect((found and found[0]) == stop, found)
+        return run_starts.count(work, wanted, config["starts"]["skill"], {"annotate", "investigate"})
 
     def start(self, *more, **options):
         """Start the batch as a program of its own. What it leaves behind when it is killed stays in our folder."""
@@ -975,6 +1034,57 @@ def losses_stop_the_other_command(root):
     expect(bench.go("investigate", "--allow-lost", "9")[0] == 0, "the decision had no effect")
 
 
+def look_of(folder):
+    return {path.relative_to(folder).as_posix(): (path.stat().st_mtime_ns, path.read_bytes())
+            for path in folder.rglob("*") if path.is_file() and path.name != "batch.lock"}
+
+
+def losses_stop_the_other_folder(root):
+    """The test of starting has a folder and a cap of its own. Lost slots in one folder stop the other command too."""
+    poor = {"result": {"subtype": "error_max_budget_usd", "is_error": True, "total_cost_usd": 0.31}, "exit": 1}
+    for first, second, call in (("arms", "run", ("For each important claim", poor)), ("run", "arms", ("lost", poor))):
+        bench = Bench(root, ("a-1",), calls=[call, ("fine", session())])
+        bench.write_requests("a", [("other", "lost")] * 3 + [("trust", "fine")])
+        expect(bench.go(first)[0] == 8, "it went on")
+        there, bench.out = bench.out, bench.root / "second"
+        before, launches = look_of(there), bench.count_launches()
+        code, lines = bench.go(second, "--other", str(there))
+        expect(code == 8 and bench.count_launches() == launches, (code, lines))
+        expect("starts-" not in lines[-1] and "against the cap" in "\n".join(lines) and "counts $0.00" in "\n".join(lines), lines)
+        expect(look_of(there) == before, "something changed in the other folder")
+        expect(bench.go(second, "--other", str(there), "--allow-lost", "9")[0] == 0, "the decision had no effect")
+    # A session that starts no skill reads no rules page. In this folder that is sound, and in an arm it is not.
+    bench = Bench(root, ("a-1",), calls=[("fine", session())])
+    bench.write_requests("a", [("trust", "fine")] * 4)
+    expect(bench.go("run")[0] == 0, "it did not run")
+    there, bench.out = bench.out, bench.root / "second"
+    expect(bench.go("arms", "--other", str(there))[0] == 0, "sound sessions count as lost ones")
+
+
+def other_folder_must_be_named(root):
+    bench = Bench(root, ("a-1",))
+    expect(bench.go()[0] == 0, "it did not run")
+    there, bench.out = bench.out, bench.root / "second"
+    refuses(lambda: slots.carry_out(None, bench.out, SimpleNamespace(dry_run=False, other=None)), "--other")
+    (bench.root / "empty").mkdir()
+    refuses(lambda: bench.go("arms", "--other", str(bench.root / "empty")), "holds no batch")
+    refuses(lambda: bench.go("arms", "--other", str(bench.root / "nowhere")), "holds no batch")
+    with slots.only_one(there / "index"):
+        refuses(lambda: bench.go("arms", "--other", str(there)), "another batch")
+    # Something in the other folder that nobody can sort could hide a lost slot.
+    kept = move_out(there / "index", "outputs/*.md")
+    code, lines = bench.go("arms", "--other", str(there))
+    expect(code == 12 and "another output folder" in lines[-1], (code, lines))
+    for away, before in kept:
+        away.rename(before)
+    move_out(there / "index", "index/*.json")
+    refuses(lambda: bench.go("arms", "--other", str(there)), "another output folder")
+    pins = there / "index" / "batch.pins"
+    pins.write_text(json.dumps({**json.loads(pins.read_text()), "frozen_sha256": "0" * 64}))
+    refuses(lambda: bench.go("arms", "--other", str(there)), "another freeze file")
+    expect(bench.count_launches() == 9, "a session started")
+
+
 ALL_CASES = [f"{a}-{n}" for a in "ab" for n in (1, 2, 3, 4, 5, 6, "p1", "p2", "p3")]
 
 
@@ -1066,11 +1176,11 @@ def starts_are_counted(root):
     code, lines = bench.go("run")
     expect(code == 0 and len(bench.records()) == 6 and SECRET not in "\n".join(lines), lines)
     expect("started" not in "\n".join(lines), "the run shows a result")
-    code, lines = bench.go("count")
-    expect(code == 0 and bench.count_launches() == 6, "the count started something")
+    shown = bench.count()
+    expect(bench.count_launches() == 6, "the count started something")
     for part in ("list trust: check started in 2 of 3", "2 of 3 started it", "list other: check started in 1 of 3",
                  "1 of 3 false starts", "Other skills: annotate 1, doctor 1, investigate 0"):
-        expect(part in lines[0], lines)
+        expect(part in shown, shown)
 
 
 def starts_get_the_whole_plugin(root):
@@ -1107,17 +1217,16 @@ def foreign_call_is_no_start(root):
         bench = Bench(root, (), calls=[("one", session())], nth={"1": bad})
         bench.write_requests("a", [("trust", "one")])
         expect(bench.go("run")[0] == 0 and bench.count_launches() == 2, "the session was not repeated")
-        expect("started in 0 of 1" in bench.go("count")[1][0], bench.go("count")[1])
+        expect("started in 0 of 1" in bench.count(), bench.count())
 
 
 def count_needs_whole_records(root):
     """Without its events, a session that started the skill must not turn into one that did not."""
     bench = Bench(root, (), calls=[("one", session(START))])
     bench.write_requests("a", [("trust", "one")])
-    expect(bench.go("run")[0] == 0 and "started in 1 of 1" in bench.go("count")[1][0], "it was not counted")
+    expect(bench.go("run")[0] == 0 and "started in 1 of 1" in bench.count(), "it was not counted")
     move_out(bench.out / "index", "index/*.events.jsonl")
-    code, lines = bench.go("count")
-    expect(code == 12 and "started in" not in "\n".join(lines), (code, lines))
+    bench.count(stop="look")
 
 
 def note_is_guarded(root):
@@ -1129,7 +1238,31 @@ def note_is_guarded(root):
     records = {(r["case"], r["run"]): r for r in bench.records()}
     expect(code == 0 and len(records) == 3, lines)
     expect(records["a", 1]["case_sha256"] != records["b", 1]["case_sha256"], "both notes have one hash")
-    expect("the session changed its inputs" in records["a", 2]["void_reasons"] and "1 lost" in "\n".join(lines), lines)
+    expect("the session changed its inputs" in records["a", 2]["void_reasons"] and "1 lost" in bench.count(), records)
+
+
+def starts_stay_off_the_screen(root):
+    """A line that pairs a list with an end or a call is a result. The report opens those, and no command does."""
+    lost = session(result={"subtype": "error_max_budget_usd", "is_error": True, "total_cost_usd": 0.31}, exit=1)
+    bench = Bench(root, (), calls=[("lost", lost), ("late", {**lost, **session(START)}), ("one", session(START))],
+                  nth={"2": {**session(), "tail": '{"half'}})
+    bench.write_requests("a", [("trust", "one"), ("trust", "lost"), ("other", "late"), ("other", "one"), ("other", "lost")])
+    code, lines = bench.go("run", parallel=1)
+    code_again, planned = bench.go("run", "--dry-run")
+    text = "\n".join(line for line in lines + planned if "Requests: " not in line)
+    expect(code == code_again == 0 and "5 of 5 sessions are finished" in text and "of $100.00" in text, lines)
+    for word in ("trust", "other", "check", "counts,", "lost", " cause", "Causes", " ok", "over-budget", "events", "attempt"):
+        expect(word not in text, (word, text))
+    bench = Bench(root, (), calls=[("lost", lost)])
+    bench.write_requests("a", [("other", "lost")] * 3)
+    code, lines = bench.go("run")
+    expect(code == 8 and "allows: starts." in lines[-1] and "other" not in lines[-1].replace("no other command", ""), lines)
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            run_starts.read_command(["count", "a", "b"])
+        except SystemExit:
+            return
+    raise AssertionError("a command still shows the counts")
 
 
 def lost_starts_stop_it(root):
@@ -1201,9 +1334,8 @@ def lost_starts_count_against_the_bar(root):
     lost = session(result={"subtype": "error_max_budget_usd", "is_error": True, "total_cost_usd": 0.31}, exit=1)
     bench = Bench(root, (), calls=[("one", session(START)), ("two", lost), ("three", lost), ("four", session())])
     bench.write_requests("a", [("trust", "one"), ("trust", "two"), ("other", "three"), ("other", "four")])
-    code, lines = bench.go("run")
-    expect(code == 0 and "2 lost" in "\n".join(lines), lines)
-    shown = bench.go("count")[1][0]
+    expect(bench.go("run")[0] == 0, "it did not finish")
+    shown = bench.count()
     expect("1 of 2 started it" in shown and "1 of 2 false starts" in shown, shown)
 
 
@@ -1244,6 +1376,9 @@ CHECKS = {
     "stop: too many lost slots in one arm": lost_slots_stop_it,
     "stop: too many lost slots in an arm of the other command": lost_slots_of_the_other_command,
     "stop: lost slots of the arms stop investigate": losses_stop_the_other_command,
+    "stop: too many lost slots in the other folder": losses_stop_the_other_folder,
+    "stop: the other folder must be named": other_folder_must_be_named,
+    "stop: lost slots come before any other stop": lost_slots_are_named_first,
     "stop: a session that could not be stopped": left_running_wins,
     "stop: a refused run burns no attempt": refusal_burns_nothing,
     "stop: a broken runner shows no case text": broken_runner_keeps_quiet,
@@ -1264,6 +1399,8 @@ CHECKS = {
     "resume: files without a claim and a record": files_of_nobody_stop_it,
     "resume: two results for one slot": second_result_stops_it,
     "resume: the maintainer settles an attempt": attempt_can_be_settled,
+    "resume: no settlement without a claim": claim_comes_before_the_word,
+    "resume: events alone find their slot again": orphan_finds_its_slot,
     "resume: a settled attempt whose session still runs": settling_ends_no_session,
     "dry run: it touches nothing": dry_run_touches_nothing,
     "batch: every slot runs once": whole_batch,
@@ -1279,6 +1416,7 @@ CHECKS = {
     "keys: both commands share one cap": two_commands_share_a_cap,
     "keys: another list of keys is refused": other_keys_are_refused,
     "starts: they are counted for each list": starts_are_counted,
+    "starts: no line shows a result": starts_stay_off_the_screen,
     "starts: the whole plugin under its real name": starts_get_the_whole_plugin,
     "starts: only long descriptions are cut": descriptions_are_cut,
     "starts: a start is final, unless a rule was broken": starts_are_final,

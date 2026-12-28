@@ -251,6 +251,7 @@ class Work:
         self.done = {key: [] for key in [*(slot.key for slot in plan.slots), *sorted(plan.others)]}
         self.spent = 0.0
         self.assumed = 0.0
+        self.elsewhere = Counter()    # the lost slots of each arm in the test's other output folders
 
     def add(self, key, attempt):
         """Take in an attempt, of these slots or of the other command's. Each one counts against the cap."""
@@ -280,11 +281,15 @@ class Work:
         ready = [slot for slot in self.plan.slots if slot not in busy and self.state(slot) == "open"]
         return min(ready, key=lambda slot: (slot.round, len(self.done[slot.key]), slot.place), default=None)
 
-    def too_many_lost(self):
-        """Name the arms that lost too many slots. The arms of the other command count too."""
-        lost = Counter(key[1] for key, tries in self.done.items()
+    def lost(self):
+        """Count the lost slots of each arm in this output folder, whichever command runs it."""
+        return Counter(key[1] for key, tries in self.done.items()
                        if standing(tries, self.plan.settings["attempts"]) == "lost")
-        return sorted(arm for arm, number in lost.items() if number > self.plan.lost_allowed)
+
+    def too_many_lost(self):
+        """Name the arms that lost too many slots, over all commands and all folders of the test."""
+        lost = self.lost() + self.elsewhere
+        return sorted({shown(arm) for arm, number in lost.items() if number > self.plan.lost_allowed})
 
 
 # --- the loop ----------------------------------------------------------------
@@ -333,7 +338,7 @@ def work_through(work, parallel, asked, say):
                 if attempt.stop:
                     stop = graver(stop, (attempt.stop, stop_detail(attempt)))
                 elif failed_in_a_row >= work.plan.settings["outside_in_a_row"]:
-                    stop = stop or ("outside", attempt.code)
+                    stop = stop or ("outside", attempt.code if attempt.cause == OUTSIDE else "see its record")
                 write_attempts(work)
                 say(progress(work, slot, attempt, len(flight)))
 
@@ -363,11 +368,27 @@ def stop_detail(attempt):
 
 # --- what is shown and written down ------------------------------------------
 
+def is_start(arm):
+    """Say whether an arm is a list of the test of starting. How its sessions end is a result, so no line shows it."""
+    return arm.startswith("starts-")
+
+
+def shown(arm):
+    return "starts" if is_start(arm) else arm
+
+
 def dollars(attempt):
     return "cost unknown" if attempt.cost is None else f"${attempt.cost:.2f}"
 
 
+def finished(work):
+    return f"{work.count('done') + work.count('lost')} of {len(work.plan.slots)} sessions are finished"
+
+
 def progress(work, slot, attempt, running):
+    if is_start(slot.arm):
+        return (f"{time.strftime('%H:%M:%S')} {finished(work)}, {running} running | "
+                f"${work.spent:.2f} of ${work.cap:.2f}")
     result = "counts" if attempt.counts else f"{attempt.cause or 'unknown'} cause: {attempt.code}"
     return (f"{time.strftime('%H:%M:%S')} {slot.arm}, attempt {len(work.done[slot.key])}: {attempt.state}, "
             f"{result}, {dollars(attempt)} | {work.count('done')} of {len(work.plan.slots)} done, "
@@ -379,12 +400,12 @@ def write_attempts(work):
     fresh = work.index / "attempts.csv.new"
     with open(fresh, "w", encoding="utf-8", newline="") as file:
         table = csv.writer(file, lineterminator="\n")
-        table.writerow(["id", "case", "arm", "run", "attempt", "state", "counts", "cause", "code",
+        table.writerow(["id", "claim", "case", "arm", "run", "attempt", "state", "counts", "cause", "code",
                         "repeat", "cost_usd", "charged_usd", "seconds"])
         for key, tries in work.done.items():
             still_open = standing(tries, work.plan.settings["attempts"]) == "open"
             for place, a in enumerate(tries, 1):
-                table.writerow([a.id, *key, a.number, a.state, a.counts, a.cause or "", a.code or "",
+                table.writerow([a.id, a.claim, *key, a.number, a.state, a.counts, a.cause or "", a.code or "",
                                 place < len(tries) or still_open, "unknown" if a.cost is None else a.cost,
                                 a.charge, a.seconds])
     with contextlib.suppress(PermissionError):
@@ -405,6 +426,8 @@ def summary(work):
                      + f"{len(tries):10}{known:9.2f}{assumed:9.2f}")
     left = work.count("open")
     lines.append("Causes: " + (", ".join(f"{name} {n}" for name, n in sorted(causes.items())) or "none"))
+    if any(is_start(slot.arm) for slot in work.plan.slots):
+        lines = [f"{finished(work)}."]
     lines.append(f"The whole output folder counts ${work.spent:.2f} against the cap. "
                  f"Of this, ${work.assumed:.2f} is assumed, because a cost is unknown.")
     lines.append(f"Left: {left} slots, for at most ${left * work.plan.limit:.2f} without a repeat.")
@@ -414,7 +437,7 @@ def summary(work):
 # --- starting, and going on --------------------------------------------------
 
 @contextlib.contextmanager
-def only_one(index):
+def only_one(index, which="this output folder"):
     """Hold a lock on the output folder. The system frees it when this process ends, however it ends."""
     with open(index / "batch.lock", "ab") as file:
         try:
@@ -426,7 +449,7 @@ def only_one(index):
                 import fcntl
                 fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise Refused("another batch is running on this output folder") from None
+            raise Refused(f"another batch is running on {which}") from None
         yield
 
 
@@ -464,7 +487,7 @@ def read_records(plan, index):
 
 def read_claims(index):
     """Return the run that took each attempt, by the name of the claim."""
-    return {path.name: path.read_text(encoding="ascii", errors="replace") for path in (index / "claims").glob("*")
+    return {path.name: path.read_text(encoding="ascii", errors="replace").strip() for path in (index / "claims").glob("*")
             if re.fullmatch(r"[0-9a-f]{32}\.\d+", path.name)}
 
 
@@ -519,7 +542,8 @@ def take_up(plan, index, cap):
         attempt = work.read(record, wrong)
         if attempt.counts and any(earlier.counts for earlier in work.done[slot_keys[slot]]):
             attempt = work.read(record, "its slot already has a result")
-        cause = settled(index, claim) if attempt.stop == "look" else None
+        # Without its claim, the number of the attempt would be free again.
+        cause = settled(index, claim) if attempt.stop == "look" and claim in claims else None
         if cause:
             attempt = replace(attempt, cause=cause, code="settled", stop=None)
         work.add(slot_keys[slot], attempt)
@@ -537,8 +561,49 @@ def take_up(plan, index, cap):
     return work, stop
 
 
+def find_others(plan, folders):
+    """Return the index folders of the test's other output folders. The word none says that there is none yet."""
+    found = [Path(folder).resolve() / "index" for folder in folders if folder != "none"]
+    for index in found:
+        try:
+            frozen = json.loads((index / "batch.pins").read_text(encoding="utf-8")).get("frozen_sha256")
+        except (AttributeError, OSError, ValueError):
+            raise Refused("the folder after --other holds no batch") from None
+        if plan.pins.get("frozen_sha256") not in (None, frozen):
+            raise Refused("the folder after --other belongs to another freeze file")
+    return found
+
+
+def look_elsewhere(work, index):
+    """Add the lost slots of another output folder. Its money is its own, and nothing there is changed.
+
+    Return its own reason not to go on, or None. An attempt that nobody can sort could be a lost one.
+    """
+    keys = set()
+    for path in index.glob("*.json"):
+        with contextlib.suppress(KeyError, TypeError, ValueError):
+            record = json.loads(path.read_text(encoding="utf-8"))
+            keys.add((record["case"], record["arm"], record["run"]))
+    try:
+        there, stop = take_up(replace(work.plan, slots=[], others=keys, belongs=lambda record: True), index, math.inf)
+    except Refused as why:
+        raise Refused(f"in another output folder, {why}") from None
+    work.elsewhere += there.lost()
+    return stop and (stop[0], f"(in another output folder) {stop[1]}")
+
+
+def survey(plan, index, cap, others):
+    """Read this output folder, and the lost slots of the others. Return the work and a reason not to go on, or None."""
+    work, stop = take_up(plan, index, cap)
+    for there in filter(None, [look_elsewhere(work, other) for other in others]):
+        stop = graver(stop, there)
+    return work, stop
+
+
 def add_options(parser):
     parser.add_argument("--frozen", help="the freeze file")
+    parser.add_argument("--other", action="append", metavar="FOLDER",
+                        help="the test's other output folder, or none if there is none yet. Its lost slots count too")
     parser.add_argument("--hashes", help="the list of hashes, as `run_batch.py hash` prints it")
     parser.add_argument("--cap", type=float, help="dollars that all runs in the output folder may cost together")
     parser.add_argument("--parallel", type=int, default=3, help="how many runs go on at the same time")
@@ -612,34 +677,48 @@ def tell(line):
 
 def carry_out(plan, out, args, say=tell):
     """Do what the options ask for. Return the exit code."""
-    index = Path(out).resolve() / "index"
+    if not args.other and not args.dry_run:
+        raise Refused("missing: --other. Name the test's other output folder, or write none if there is none yet")
+    index, others = Path(out).resolve() / "index", find_others(plan, args.other or ())
     for note in plan.notes:
         say(note)
     if args.dry_run:
-        work, stop = take_up(plan, index, args.cap or math.inf)
-        rounds = Counter((slot.round, slot.arm) for slot in plan.slots)
+        work, stop = survey(plan, index, args.cap or math.inf, others)
+        rounds = Counter((slot.round, shown(slot.arm)) for slot in plan.slots)
         for (number, arm), slots in sorted(rounds.items()):
             say(f"round {number}, {arm}: {slots} slots")
         order = json.dumps([slot.key for slot in plan.slots])
         say(f"The order has the mark {sha256(order.encode())[:12]}. The same inputs give the same mark.")
         say(summary(work))
-        return say_stop(stop, say) if stop else 0
+        return conclude(work, stop, say)
     index.mkdir(parents=True, exist_ok=True)
     stop_file = index.parent / "stop"
-    with only_one(index):
+    with contextlib.ExitStack() as locks:
+        locks.enter_context(only_one(index))
+        for other in others:
+            # So nothing can get lost there while this batch runs.
+            locks.enter_context(only_one(other, "another output folder of the test"))
         keep_pins(index, plan.pins)
-        work, stop = take_up(plan, index, args.cap)
-        write_attempts(work)
+        work, stop = survey(plan, index, args.cap, others)
         if not stop or (stop[0] == "usage-limit" and args.limit_lifted):
             stop = work_through(work, args.parallel, lambda: INTERRUPTED or stop_file.exists(), say)
-        write_attempts(work)
+            # After any other stop the old list stays, because it may be all that still names an attempt.
+            write_attempts(work)
         say(summary(work))
         if not stop:
             say(" ".join(["Every slot is done or lost.", *plan.notes]))
             return 0
         if stop[0] == "asked":
             stop_file.unlink(missing_ok=True)
-        return say_stop(stop, say)
+        return conclude(work, stop, say)
+
+
+def conclude(work, stop, say):
+    """Say why nothing more starts, and return the exit code. Too many lost slots come last, and their code counts."""
+    stops, arms = [stop] if stop and stop[0] != "lost" else [], work.too_many_lost()
+    if arms:
+        stops.append(("lost", ", ".join(arms)))
+    return [0, *(say_stop(one, say) for one in stops)][-1]
 
 
 def say_stop(stop, say):

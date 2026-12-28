@@ -222,8 +222,8 @@ Three commands run it. Each one can be stopped and started again.
 
 ```
 python run_batch.py hash CASES > cases-hashes.json
-python run_batch.py arms CASES OUTPUT_FOLDER --frozen freeze.json --hashes cases-hashes.json --cap DOLLARS
-python run_batch.py investigate CASES OUTPUT_FOLDER --keys KEYS --frozen freeze.json --hashes cases-hashes.json --cap DOLLARS
+python run_batch.py arms CASES OUTPUT_FOLDER --frozen freeze.json --hashes cases-hashes.json --cap DOLLARS --other FOLDER
+python run_batch.py investigate CASES OUTPUT_FOLDER --keys KEYS --frozen freeze.json --hashes cases-hashes.json --cap DOLLARS --other FOLDER
 ```
 
 `CASES` holds one folder for each case, 12 of part 1 and 6 of part 2. `arms.json` lists their names. If one is missing or another stands beside them, the start is refused. The first line says what a start found. A whole test shows this:
@@ -234,13 +234,22 @@ Cases: 12 of 12 of part 1, and 6 of 6 of part 2. Slots: 144 for the arms, and 6 
 
 **A part of the test** needs the option `--partial`. It has two uses: a trial, and the one replacement of a lost check of `investigate`. A replacement never goes into the first output folder. Put the new case into a cases folder of its own, under the name of the lost one, because `arms.json` names the cases of each form. Give it its own keys folder, its own two lists of hashes and its own output folder.
 
-**The order.** Three rounds each hold one run of every case in every arm, shuffled with the seed in `arms.json`. The same cases and the same `arms.json` always give the same order. `--dry-run` prints it by counts, with a mark that changes when the order changes. It starts nothing, and it needs no cap. It ends with code 6, 10 or 12 if the output folder already asks for that stop.
+**The other output folder.** The test of starting has an output folder and a cap of its own. But too many lost slots in one folder stop the commands of the other one too. So each start must name the test's other output folder with `--other`, or say `--other none` while there is none yet. The script reads the lost slots there, and it changes nothing. A replacement of a lost check has two other folders, so give `--other` twice.
+
+- The word `none` is taken as it is. The script cannot see a folder that nobody names.
+- A folder without a batch, or with another freeze file, is refused.
+- Commands in two folders of the test never run at the same time. A second one is refused while the first one runs.
+- If an attempt in the other folder needs a look, this command stops too, because that attempt could be a lost slot.
+
+**The order.** Three rounds each hold one run of every case in every arm, shuffled with the seed in `arms.json`. The same cases and the same `arms.json` always give the same order. `--dry-run` prints it by counts, with a mark that changes when the order changes. It starts nothing, and it needs no cap. It ends with code 6, 8, 10 or 12 if a folder already asks for that stop. It needs no `--other`, but without one it sees only its own folder.
 
 **The guards.** A start is refused without a freeze file, a list of hashes or a cap. The freeze file must hold `run_batch.py`, `run_starts.py`, `slots.py` and `arms.json`, and every file of the plugin that a run uses. Before each session starts, the script compares the hash of the case copy that the session gets, and that of the freeze file. The output folder remembers the freeze file and the list of hashes from its first start. It remembers the list of the keys folder from the first `investigate`. A later start with another one is refused.
 
 **The checks of `investigate`** are a command of their own, because only they may read a key. The script takes the first seeded defect from the key of a case. It refuses a claim that does not stand exactly once in the answer. The keys folder needs its own list, made with `python run_batch.py hash KEYS > KEYS/hashes.json`. No session, record or printed line shows the path of that folder, or any text of a key but the claim in the prompt.
 
-**What you see.** Each finished run prints one line with its arm, state and cost, and the counts so far. At the end, a table gives the slots, attempts and costs of each arm. No line holds a word from a case, a key or an output. The words `known` and `assumed` in the table separate a reported cost from a full limit. `index/attempts.csv` lists every attempt with its cause and its cost, and says whether its slot was repeated.
+**What you see.** Each finished run prints one line with its arm, state and cost, and the counts so far. At the end, a table gives the slots, attempts and costs of each arm. No line holds a word from a case, a key or an output. The words `known` and `assumed` in the table separate a reported cost from a full limit. `index/attempts.csv` lists every attempt with its cause and its cost, and says whether its slot was repeated. After a stop that comes before the first run, the list stays as it was.
+
+The test of starting shows less. See "The test of starting".
 
 ### The cap
 
@@ -265,7 +274,7 @@ A cap that proves too small loses nothing. The same command with a higher cap go
 `slots.py` holds the table of causes once. A slot is repeated only for a cause outside the session, and at most three attempts are made. An attempt that ended on the usage limit or the sign-in does not count toward the three. It always stops the batch.
 
 - How the session ended decides about its slot. A notice about the usage limit stops the batch, and it excuses nothing.
-- If any arm in the output folder has more than two lost slots, neither command goes on.
+- If any arm has more than two lost slots, no command of the test goes on. The lost slots of an arm are added up over all folders.
 - A repeat waits until every other slot of its round had its first attempt.
 - The first run of each start goes alone. The others follow when it had no outside trouble. After an outside failure, runs go alone again.
 - A slot of a runner that died is repeated only after its session has ended. The script sees that from the events file, which a live session holds open.
@@ -295,7 +304,7 @@ A dead run also leaves its two temporary folders. Its record names them under `f
 | 5 | The next run could pass the cap | Give the same command with a higher cap, or leave it |
 | 6 | The usage limit of the account is reached | Wait for the time that it prints. An earlier start is refused, unless you add `--limit-lifted` |
 | 7 | The host could not sign in, or the account is on hold | Sign in, and give the same command |
-| 8 | An arm lost more slots than the protocol allows | Start no command of the test, not even in another output folder. The maintainer decides. `--allow-lost N` then goes on |
+| 8 | An arm lost more slots than the protocol allows, here or in the other output folder. This code comes before every other one | The maintainer decides. `--allow-lost N` then goes on, and each command needs it |
 | 9 | Two runs in a row had trouble outside the session | Look at the cause, and give the same command |
 | 10 | A session may still run and spend | Wait, and give the same command. If it does not end, see "If the batch was killed" above |
 | 11 | A run was refused before it began, such as after an update of the host | Put back what differs. `--claude` can name the frozen version of the host |
@@ -307,8 +316,12 @@ After every code above 2, the finished runs are kept.
 
 Code 12 names one attempt by its claim, such as `3f0c….1`, and says what is wrong. The batch starts nothing until that is settled. Never move the attempt away, because its cost would then be forgotten.
 
-1. **Put back what is missing,** from the recycle bin or a backup. A claim is a small text file in `index/claims/`. Its name is the `slot` and the `attempt` of the record with a point between them, and it holds the `id`.
-2. **If that is impossible, the maintainer settles the attempt.** Create an empty file beside the claim, with the name of the claim and one more ending:
+1. **Put back what is missing,** from the recycle bin or a backup.
+2. **If the claim is gone, write it again.** Without its claim, an attempt cannot be settled, because its number would be free again. A claim is a small text file in `index/claims/` that holds the `id` of the run.
+   - If the record is still there, the name is its `slot` and its `attempt`, with a point between them.
+   - If only the events are left, find the `id` in `index/attempts.csv`. The column `claim` gives the name.
+   - If that list does not name the run either, nobody can say which slot it was. Then the batch cannot go on in this folder, and the maintainer decides.
+3. **If something else is lost for good, the maintainer settles the attempt.** Create an empty file beside the claim, with the name of the claim and one more ending:
    - `.outside` if the cause lay outside the session. The slot then runs again, if it has an attempt left.
    - `.session` if the session itself failed. The slot is then lost.
 
@@ -330,19 +343,20 @@ Keep the computer awake while a batch runs.
 
 ```
 python run_batch.py hash REQUESTS > requests-hashes.json
-python run_starts.py run REQUESTS OUTPUT_FOLDER --frozen freeze.json --hashes requests-hashes.json --cap DOLLARS
-python run_starts.py count REQUESTS OUTPUT_FOLDER
+python run_starts.py run REQUESTS OUTPUT_FOLDER --frozen freeze.json --hashes requests-hashes.json --cap DOLLARS --other FOLDER
 ```
 
-`REQUESTS` holds one folder for each of the two writers, with `note.md` and `requests.json`. Each writer gives 15 requests for each list, and `arms.json` says how many of each kind. Anything else is refused without `--partial`. A request that begins with `/` or `-` is refused, and the whole test with it, because the host would take it for a command or an option. Give this test an output folder of its own. The cap, the repeats, the stops and the exit codes are those of the batch. Each list counts as an arm, so more than two lost sessions in a list stop the work.
+`REQUESTS` holds one folder for each of the two writers, with `note.md` and `requests.json`. Each writer gives 15 requests for each list, and `arms.json` says how many of each kind. Anything else is refused without `--partial`. A request that begins with `/` or `-` is refused, and the whole test with it, because the host would take it for a command or an option. Give this test an output folder of its own. The cap, the repeats, the stops and the exit codes are those of the batch. Each list counts as an arm, so more than two lost sessions in a list stop the work. `--other` names the output folder of the arms.
 
 - **The plugin.** Each session loads the whole plugin under its real name. A description of more than 155 characters is cut there, and gets "…". A shorter one stays as it is, because a host shows it in full.
 - **What counts.** A start is a call of the Skill tool for `check`, with or without the plugin's name. The call must come from the session itself, after a sound first event and before any fault in the events. Then the start is final. If the money, the time or the connection ends after it, the session still counts as a start. A broken rule or a wrong setup does not count.
-- **One observation.** The runner saves the calls in the record under `skills_called`. The repeat rule and `count` both read them there, and nothing reads the events a second time.
+- **One observation.** The runner saves the calls in the record under `skills_called`. The repeat rule and the report both read them there, and nothing reads the events a second time.
 - **Two reasons of the judge do not apply here.** A session that starts no skill need not read the rules page. It may also call each skill that its host lists.
 - **No early stop.** A session that started `check` runs to its end. A stopped session would report no cost, and the cap would then count its full limit.
 
-Only `count` shows a result. It gives the starts of `check` and of every other skill for each list, and it counts a lost session against the bar in both. It shows nothing while an attempt needs a look. Do not run it before the results may be opened.
+**The screen shows no result.** It shows how many sessions are finished, and what all of them cost together. It names no list, no end of a session and no call. A stop for lost slots says only `starts`. No command shows the counts, because only the report may open them.
+
+The files in `index` do show them, `attempts.csv` included. Open that folder only when a stop asks for it.
 
 ## What the runner cannot guarantee
 

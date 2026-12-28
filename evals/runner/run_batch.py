@@ -1,7 +1,7 @@
 """Run the arms of parts 1 and 2, or the checks of investigate, one slot after another.
 
-Usage: python run_batch.py arms CASES OUTPUT_FOLDER --frozen FILE --hashes FILE --cap DOLLARS
-       python run_batch.py investigate CASES OUTPUT_FOLDER --keys KEYS --frozen FILE --hashes FILE --cap DOLLARS
+Usage: python run_batch.py arms CASES OUTPUT_FOLDER --frozen FILE --hashes FILE --cap DOLLARS --other FOLDER
+       python run_batch.py investigate CASES OUTPUT_FOLDER --keys KEYS, and the same options
        python run_batch.py hash FOLDER > HASH_LIST
 Exit code 0: every slot is done or lost. 1 or 2: nothing was started. Above 2: see README.md.
 The rules for a repeat and for the cap are in slots.py.
@@ -16,9 +16,10 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slots  # noqa: E402
 from run_case import CASE_FILE, Refused, check_case, find_claude, run_case, sha256  # noqa: E402
+from run_starts import assess_any  # noqa: E402
 from slots import Plan, Slot  # noqa: E402
 
-OWN_FILES = slots.own_hashes("run_batch.py", "slots.py")
+OWN_FILES = slots.own_hashes("run_batch.py", "run_starts.py", "slots.py")
 # The seeded defects, by the names in evals/case-brief.md.
 DEFECTS = {"stale", "narrow-check", "agent-report", "absence", "sample", "denominator"}
 
@@ -137,7 +138,7 @@ def make_plan(args, claude=None):
     notes = [f"Cases: {found.count(1)} of {len(names['1'])} of part 1, and {found.count(2)} of {len(names['2'])} of "
              f"part 2. Slots: {len(arms)} for the arms, and {len(single)} of {checks_wanted} for investigate."]
     return Plan(slots=ours, launch=launch, limit=config["limit_usd"], settings=batch, belongs=belongs, pins=pins,
-                others={slot.key for slot in others}, notes=notes,
+                others={slot.key for slot in others}, notes=notes, assess=assess_any(config["starts"]["skill"]),
                 lost_allowed=batch["lost_slots"] if args.allow_lost is None else args.allow_lost)
 
 

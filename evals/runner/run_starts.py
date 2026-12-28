@@ -1,8 +1,8 @@
 """Run the test of starting: does an ordinary request start the check skill by itself?
 
-Usage: python run_starts.py run REQUESTS OUTPUT_FOLDER --frozen FILE --hashes FILE --cap DOLLARS
-       python run_starts.py count REQUESTS OUTPUT_FOLDER
+Usage: python run_starts.py run REQUESTS OUTPUT_FOLDER --frozen FILE --hashes FILE --cap DOLLARS --other FOLDER
 REQUESTS holds one folder for each writer, with note.md and requests.json.
+No command shows how often a skill started. That is a result, and only the report opens it.
 Exit code 0: every request is done or lost. 1 or 2: nothing was started. Above 2: see README.md.
 The rules for a repeat and for the cap are in slots.py.
 """
@@ -155,8 +155,15 @@ def assess_start(record, index, skill):
     return slots.assess(record, index, reasons, counts=whole or started)
 
 
+def assess_any(skill):
+    """Return the rule that reads a record of either batch, because each one looks into the other's folder too."""
+    def assess(record, index):
+        return assess_start(record, index, skill) if record["arm"] in ARMS.values() else slots.assess(record, index)
+    return assess
+
+
 def count(work, wanted, skill, others):
-    """Count the starts in each list. A lost session counts against the bar in both."""
+    """Count the starts in each list, for the report alone. A lost session counts against the bar in both."""
     lines = []
     for name in LISTS:
         mine = [slot for slot in work.plan.slots if wanted[slot.key] == name]
@@ -210,7 +217,7 @@ def make_plan(args, claude=None):
     full = {name: starts["writers"] * sum(starts["requests"][name].values()) for name in LISTS}
     plan = Plan(slots=[Slot(1, place, *key) for place, key in enumerate(order)], launch=launch,
                 limit=starts["limit_usd"], settings=config["batch"], belongs=belongs,
-                assess=lambda record, index: assess_start(record, index, starts["skill"]),
+                assess=assess_any(starts["skill"]),
                 pins={"frozen_sha256": freeze and freeze["sha256"], "hashes_sha256": list_hash},
                 lost_allowed=most if args.allow_lost is None else args.allow_lost,
                 notes=["Requests: " + ", and ".join(f"{sizes[name]} of {full[name]} in the list {name}" for name in LISTS) + "."])
@@ -220,26 +227,16 @@ def make_plan(args, claude=None):
 def read_command(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="what", required=True)
-    for name, text in (("run", "run every request"), ("count", "count the starts so far, and start nothing")):
-        command = commands.add_parser(name, help=text)
-        command.add_argument("requests", help="the folder that holds one folder for each writer")
-        command.add_argument("out", help="the output folder")
-        slots.add_options(command)
+    command = commands.add_parser("run", help="run every request")
+    command.add_argument("requests", help="the folder that holds one folder for each writer")
+    command.add_argument("out", help="the output folder")
+    slots.add_options(command)
     return parser.parse_args(argv)
 
 
 def run(argv, claude=None, say=slots.tell):
     args = read_command(argv)
-    args.dry_run = args.dry_run or args.what == "count"
-    plan, wanted, config = make_plan(args, claude)
-    if args.what == "run":
-        return slots.carry_out(plan, args.out, args, say)
-    work, stop = slots.take_up(plan, Path(args.out).resolve() / "index", args.cap or float("inf"))
-    if stop and stop[0] == "look":
-        return slots.say_stop(stop, say)
-    others = {path.parent.name for path in (REPO / "skills").glob("*/SKILL.md")} - {config["starts"]["skill"]}
-    say(count(work, wanted, config["starts"]["skill"], others))
-    return 0
+    return slots.carry_out(make_plan(args, claude)[0], args.out, args, say)
 
 
 if __name__ == "__main__":
