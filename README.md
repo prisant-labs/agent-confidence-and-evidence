@@ -2,7 +2,7 @@
 
 This project is building a plugin for Claude Code and Codex that shows how confident you should be in each important claim an AI agent makes, and the evidence behind it.
 
-This is an early version, and nothing has been released. The plugin loads in Claude Code. Nobody has run it in Codex yet.
+This is an early version, and nothing has been released. The plugin loads in Claude Code and in Codex, and both read the same manifest. In Codex, each skill has run once, on a very small text on Windows. You start one there with a dollar sign, for example `$agent-confidence-and-evidence:check`.
 
 ## The skills
 
