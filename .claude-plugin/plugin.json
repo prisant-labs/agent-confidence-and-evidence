@@ -1,0 +1,9 @@
+{
+  "name": "agent-confidence-and-evidence",
+  "version": "0.1.0",
+  "description": "Shows how confident you should be in each important claim an AI agent makes, and the evidence behind it.",
+  "author": {
+    "name": "prisant-labs"
+  },
+  "license": "MIT"
+}
