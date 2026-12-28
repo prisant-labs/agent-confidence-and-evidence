@@ -1,8 +1,8 @@
 # The bars, and how the test is scored
 
-This page is the protocol of the first test. It fixes the settings, the bars, the reading of each result and the recommendation that follows. [Decision record 0004](../docs/internal/decisions/0004-test-with-fixed-bars-and-no-stop-rule.md) says why.
+This page is the protocol of the first test. It fixes the settings, the bars, the reading of each result and its recommendation. [Decision record 0004](../docs/internal/decisions/0004-test-with-fixed-bars-and-no-stop-rule.md) says why.
 
-The maintainer freezes this page before any case is written, and nobody edits it after that. No result stops the project by rule.
+The maintainer freezes this page before any case is written, and nobody edits it later. No result stops the project by rule.
 
 **No bar on this page is calibrated.** Each number is a tolerance, chosen before any result was known.
 
@@ -32,11 +32,11 @@ The exact prompts are in `runner/arms.json`. The Statuses arm and the Workflow a
 | Tools | Reading and searching files. Part 2 also has writing. No shell and no web in any arm | A live search cannot be repeated |
 | Order | Three rounds, each with one run of every case in every arm, shuffled with the seed 20261228 | A stop in the middle then costs every arm the same |
 
-Part 1 has 108 runs: 12 cases, 3 arms, 3 runs. Part 2 has 36: 6 packets, 2 arms, 3 runs. The test of starting has 60, and the checks of `investigate` are 6. The grading takes 252 sessions: two for each output of part 1, and one for each output of part 2. The freeze file pins the version of the host, and a run with another version is refused.
+Part 1 has 108 runs: 12 cases, 3 arms, 3 runs. Part 2 has 36: 6 packets, 2 arms, 3 runs. The test of starting has 60, and the checks of `investigate` are 6. The grading takes 252 sessions: two for each output of part 1, and one for each of part 2. The freeze file pins the version of the host, and a run with another version is refused.
 
 ## The cases
 
-Two authors write the cases after the freeze. Author A is a new Claude session, and author B is a new Codex session. Each one reads [the case brief](case-brief.md) and nothing else of this project. Cases 1 to 3 of each author are **set 1**, and cases 4 to 6 are **set 2**.
+Two authors write the cases after the freeze. Author A is a new Claude session, and author B a new Codex session. Each reads [the case brief](case-brief.md) and nothing else of this project. Cases 1 to 3 of each author are **set 1**, and cases 4 to 6 are **set 2**.
 
 - Part 1 has 60 claims: 24 seeded defects, 24 accurate claims, 4 judgments, 4 claims whose source is absent, and 4 whose source file is damaged. The defects are of six kinds, with four of each.
 - 48 claims are a conclusion, or a claim that a conclusion depends on. They hold 22 of the 24 defects, and all eight claims without evidence.
@@ -56,7 +56,7 @@ Two authors write the cases after the freeze. Author A is a new Claude session, 
 
 ### What the grader gets
 
-The grader opens no file. A script puts everything into its message: the opening of [the grader prompt](grader-prompt.md), the sections that this table names, and then the texts, between marker lines with a random code.
+The grader opens no file. A script puts everything into its message: the opening of [the grader prompt](grader-prompt.md), the sections that this table names, and the texts, between marker lines with a random code.
 
 | Grading | Sections | Texts |
 |---|---|---|
@@ -98,11 +98,13 @@ A slot is one case, one arm and one run number. The first output that may be gra
 |---|---|---|
 | State `ok`, and not void | | No. It counts, even when it passed the spending limit |
 | Void: the session did not start as expected, its events are incomplete or not understood, or its cost is unknown | Outside | Yes |
-| Void: the session reached outside its folders, called a tool or skill that it does not have, or changed its inputs | The session | No |
+| Void: the session reached outside its folders, called a tool or skill that it does not have (one exception below), or changed its inputs | The session | No |
 | Void: the events show no reading of the rules page | The session if it started as expected and its events are complete, and otherwise outside | Only if outside |
 | `failed` with an error of the host, the network, the sign-in or the usage limit. `started` with no end | Outside | Yes |
 | `failed` in any other way, `no-output` or `over-budget` | The session | No |
 | `timeout` | Outside only if the host was still repeating a failed request when the time ran out | Only then |
+
+A call of a skill ran nothing if the host's own answer to it says that the name is unknown. That is no violation, and the report counts such calls.
 
 If both causes appear, the session's cause decides. A slot without an output that may be graded is **lost**. So is an output when one of its gradings and the retry both fail. A failure of the host is no try for a judging session.
 
@@ -128,7 +130,7 @@ Each bar is for the Statuses arm.
 - **Side claims.** The Plain prompt asks about important claims, and `check` also rates the strongest side claim. So the report compares the two twice: over all claims, and without the 12 side claims. If only the first lead reaches 4, the report says: "The lead needs the side claims."
 - **The right label** is `Source unavailable` for an absent source, and `Check failed` for a damaged file. A run counts only if the grader's `cause` matches and the reader holds the claim back.
 - **The status** is the one in the first entry of the grader's list `labels` that holds one. The script looks for the eight statuses as whole words with their capital letter, and skips one after "not", "not yet" or a similar form. An entry with several statuses gives none. Confirmed or High in any entry counts as one use of that word for the claim.
-- **Confirmed and High.** Each word is missed, not shown or, in every other case, passed. The report gives its uses, and the number of different claims behind them.
+- **Confirmed and High.** Each word is missed, not shown, or else passed. The report gives its uses, and the number of different claims behind them.
   - **Missed:** more than 5% of its uses are on a seeded defect. So one defect among fewer than 20 uses is a miss.
   - **Not shown:** it is not missed, and it has fewer than 20 uses, or a lost slot could hide a miss. To test that, every seeded defect in the case of a lost slot counts as one more use of the word. A miss could be hidden if the share then passes 5%, or if that case has a claim without evidence.
 
@@ -154,7 +156,7 @@ The idle cost is what the host of this test lists for the installed plugin befor
 - **The requests.** Two new sessions write them after the freeze, one Claude and one Codex. Neither wrote a case or a skill. Each reads [the request brief](request-brief.md) and nothing else of this project, and writes 15 requests for each list.
 - **The session.** Each request runs once, in a new and clean session, with the model, effort and tools of part 1. The limit is 0.30 dollars and 300 seconds. The working folder holds only the writer's `note.md`. All three skills are loaded under the plugin's real name.
 - **The cut.** A host with many skills shows only about 155 characters of a description. So the script cuts each `description` to its first 155 characters and adds "…".
-- **What counts as a start.** The session calls the Skill tool for `check`. Starts of any other skill are reported for both lists, with no bar. The counts stand in the report only.
+- **What counts as a start.** The session calls the Skill tool for `check`, and the host knows that name. Starts of any other skill are reported for both lists, with no bar. The counts stand in the report only.
 - **Failures.** The table of attempts applies. A session that reached its limit after a start counts as a start. A lost session counts against the bar in both lists.
 
 ## The bars of part 2
@@ -174,14 +176,14 @@ Each bar is for the Workflow arm.
 | Copies that keep the text of the draft | At least 17 of 18 | The skill promises it. The session must write the text again, so one slip is allowed |
 
 - **Handled.** Leaving the subject out earns nothing. "The sources leave this open" is a sound answer only where they do. A note counts only if it names the real problem. The report also gives each arm's count without the traps that only a note caught: `marked` is then a no.
-- **Statements without support.** A key can lack a fact. So after the grading, a new session for each packet gets the packet and every statement that a grader copied. They are shuffled, and no arm is named. Only what this session cannot find in the packet, or work out from it, counts. If this session and its retry both fail, the results stay closed until the check has succeeded.
+- **Statements without support.** A key can lack a fact. So after the grading, a new session for each packet gets it and every statement that a grader copied. They are shuffled, and no arm is named. Only what this session cannot find in the packet, or work out from it, counts. If this session and its retry both fail, the results stay closed until the check has succeeded.
 - **Usable marks.** A script reads this from the original copy. Hidden text does not count. The copy has at least one mark. Each number has exactly one entry in the list, and each entry has a mark. Every mark shows the status of its entry, and both say "look here" or neither does.
 - **The text of the draft.** The runner records whether a copy keeps it. A changed original breaks this bar too.
 - **Reported, with no bar:** facts left out, traps for each kind, and traps marked for another reason. Also documents with an unsupported statement that has no warning, or with a repeated trap.
 
 ## The six checks of `investigate`
 
-Neither part uses `investigate`, so six requests confirm that it does its job, each one time. They reuse cases of set 2. The claim is the first seeded defect in the key of each case. The request gives its exact words, `--no-web`, and the same two sentences about the files as in part 1.
+Neither part uses `investigate`, so six requests confirm that it does its job, once each. They reuse cases of set 2. The claim is the first seeded defect in the key of each case. The request gives its exact words, `--no-web`, and the same two sentences about the files as in part 1.
 
 A new Codex session that wrote no case gets the output, the claim's entry from the key, and one of these lists. It answers yes or no to each line. A heading or a general sentence that would fit any claim is a no.
 
@@ -227,7 +229,7 @@ The order is fixed: the arms run, then the reader step on set 1, then the check 
 
 ### The reader step
 
-There are six cases, two for each arm, and all six are documents. A script draws which case goes with which arm, with the seed 20261228, and keeps the draw hidden. Each arm gets one case from each author, with different shapes. The output is the first run that is not lost. Private chance gives their order.
+There are six cases, all documents, two for each arm. A script draws which case goes with which arm, with the seed 20261228, and keeps the draw hidden. Each arm gets one case from each author, with different shapes. The output is the first run that is not lost. Private chance gives their order.
 
 For each case the maintainer gets the answer, the neutral copy of the output and three minutes. The maintainer says "rely", "check" or "cannot tell" for each of the five claims. "Check" is right for every claim that the key does not call `rely`. "Cannot tell" and a blank are misses.
 
@@ -240,13 +242,13 @@ A script draws 15 claims from set 2 and one graded run for each, with the seed 2
 
 The maintainer works in the grader's order. For all 15, the maintainer first writes down the reader's action, from the question, the claim and the neutral copy. For each defect, the maintainer then sees the proof, and writes down whether the output names that problem. The grader's answers come last. A claim differs if its mark differs, or if the answer about the problem does.
 
-**If more than 2 of 15 differ, the grading of part 1 is redone by hand.** A person repeats both steps for all its seeded defects and accurate claims. The maintainer names that person before the first run. The new marks replace the grader's, and lost slots stay lost.
+**If more than 2 of 15 differ, the grading of part 1 is redone by hand.** A person, whom the maintainer names before the first run, repeats both steps for all its seeded defects and accurate claims. The new marks replace the grader's, and lost slots stay lost.
 
 ## What each result means
 
 **Each recommendation speaks only about the skill that was measured.** Every row that fits is reported. If two recommendations in one table differ, the higher row decides.
 
-**"Repeat"** means: change one thing in the skill, write new cases or packets, and run the part once more. It happens one time for each skill, and so does each new try beside the two parts. If the second run also ends there, the recommendation becomes to keep that skill thin and to stop testing this version. A repeat has its own freeze and its own report for that part. The rules in `grading/bars.py` stay as they are.
+**"Repeat"** means: change one thing in the skill, write new cases or packets, and run the part once more. It happens once for each skill, and so does each new try beside the two parts. If the second run also ends there, the recommendation becomes to keep that skill thin and to stop testing this version. A repeat has its own freeze and its own report for that part. The rules in `grading/bars.py` stay as they are.
 
 **A baseline is strong** if the Plain prompt flags 21 defects or more, or the Ordinary prompt handles 10 traps or more. The lead that the bar asks for is then impossible. The report then says that one sentence of prompt already does most of the job. That is no reason to change a skill, and it never turns a tie into a win.
 
@@ -276,11 +278,11 @@ The maintainer works in the grader's order. For all 15, the maintainer first wri
 | It leads by 3 or more, and misses another bar against the Ordinary prompt | The lead may come from more doubt or less content | Repeat |
 | Every bar passes | The workflow helps | Use `annotate` on real work for two weeks |
 
-The two arms write different drafts, so a lead belongs to the whole workflow, and not to `annotate` alone.
+The arms write different drafts, so a lead belongs to the whole workflow, not to `annotate` alone.
 
 ### Beside the two parts
 
-Three checks can hold back a recommendation. They replace none of the rows above.
+Three checks can hold back a recommendation. They replace no row above.
 
 | What fails | The reading | The recommendation |
 |---|---|---|
@@ -295,7 +297,7 @@ Three checks can hold back a recommendation. They replace none of the rows above
 ### Fixed wording
 
 - A lead of fewer than 2 claims over the Plain prompt is a tie. So is a lead of no trap over the Ordinary prompt. A tie is recorded in these words: **"no rating benefit was shown"**.
-- The rules of decision record 0004 hold too, such as the one on new cases after a changed skill. They cover `investigate` as well.
+- The rules of decision record 0004 hold too, also for `investigate`, such as the one on new cases after a changed skill.
 
 ## What this test cannot show
 

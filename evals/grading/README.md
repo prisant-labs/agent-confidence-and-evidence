@@ -56,6 +56,7 @@ The maintainer may run every command here. An agent may run the ones that say so
 - **Lost slots stop every step.** From step 6 on, each command first counts the lost slots of all handovers: runs without an output, and outputs whose judging is lost. Above two in any arm, it refuses. Only step 12 also counts the test of starting, because only that command gets its folder.
 - **`score.py` refuses** until steps 7 to 11 are done, and until each lost check of `investigate` has its replacement.
 - **Each script goes on after a stop.** Give the same command again.
+- **The report counts the calls of a skill that the host did not know,** with their names, for each arm and for each list of the test of starting. Every attempt in the two output folders counts. The replacement of a lost check has a folder of its own, and it is left out. These calls ran nothing, so they are no starts, and they change no bar.
 
 ## The clean start of the grader
 

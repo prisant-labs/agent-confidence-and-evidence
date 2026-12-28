@@ -228,17 +228,18 @@ def save_record(index, record, files):
         (index.parent / name).write_bytes(text.encode())
     rules.write_json(index / f"{record['id']}.json", {
         "slot": slot, "attempt": 1, "error": None, "void": False, "void_reasons": [], "left_running": False, "skills_called": [],
-        **record, "files": {name: sha256(text.encode()) for name, text in files.items()}})
+        "unknown_skills": [], **record, "files": {name: sha256(text.encode()) for name, text in files.items()}})
 
 
 class World:
     """One temporary folder with cases, keys, a freeze file and the records of all runs.
 
     With `only`, it holds one changed case and its check of investigate, as the replacement of a lost check does.
+    `unknown` gives the names that a run called and the host did not know, by its case, arm and run number.
     """
 
-    def __init__(self, root, runs, only=None, note="A new line."):
-        self.base, self.runs = Path(tempfile.mkdtemp(dir=root)), runs
+    def __init__(self, root, runs, only=None, note="A new line.", unknown=None):
+        self.base, self.runs, self.unknown = Path(tempfile.mkdtemp(dir=root)), runs, unknown or {}
         self.cases, self.keys, self.out = (self.base / name for name in ("cases", "keys", "out"))
         write_cases(self.cases)
         write_keys(self.keys)
@@ -284,6 +285,7 @@ class World:
             "id": ident, "case": slot.case, "arm": slot.arm, "run": slot.run, "state": "ok" if output else "no-output",
             "output": output, "cost_usd": 0.25, "cost_at_least_usd": 0.25,
             "limit_usd": 2.0, "seconds": 60.0, "steps": [{}] * len(steps), "draft": draft, "claim_sha256": sha256(claim.encode()),
+            "unknown_skills": self.unknown.get(slot.key, []),
             "case_sha256": self.hashes[slot.case], "frozen_sha256": self.freeze["sha256"]}, files)
 
     def key(self, case):
@@ -303,7 +305,10 @@ class World:
 
 
 def write_starts(world):
-    """Write two writers' requests and 60 sessions: of the first list one is lost and 28 start, and of the other 2 start."""
+    """Write two writers' requests and 60 sessions: of the first list one is lost and 28 start, and of the other 2 start.
+
+    In the first list the host did not know a bare `check` twice, once in the lost session. In the other it did not know `noop`, twice.
+    """
     requests, out = world.base / "requests", world.base / "starts"
     kinds = [(name, about) for name, abouts in CONFIG["starts"]["requests"].items() for about, n in abouts.items() for _ in range(n)]
     for writer in ("one", "two"):
@@ -320,7 +325,8 @@ def write_starts(world):
             "id": ident, "case": writer, "arm": run_starts.ARMS[kinds[n - 1][0]], "run": n, "state": "no-output" if lost else "ok",
             "output": None if lost else f"outputs/{ident}.md", "cost_usd": 0.1, "cost_at_least_usd": 0.1,
             "limit_usd": 0.3, "seconds": 5.0, "steps": [{}], "other_skills": [], "plugin_name": PLUGIN,
-            "skills_called": [f"{PLUGIN}:{name}" for name in names], "inputs_sha256": hashes[writer],
+            "skills_called": [f"{PLUGIN}:{name}" for name in names],
+            "unknown_skills": {1: ["check"], 20: ["noop"]}.get(n, []), "inputs_sha256": hashes[writer],
             "case_sha256": hash_files({"note.md": SECRET.encode()}), "frozen_sha256": world.freeze["sha256"]},
             {f"index/{ident}.step1.events.jsonl": "{}\n", **({} if lost else {f"outputs/{ident}.md": SECRET})})
     return requests, out

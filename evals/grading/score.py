@@ -10,7 +10,7 @@ import argparse
 import csv
 import re
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import median
 
@@ -119,6 +119,26 @@ def load_runs(table, states, keys_folder, out, redo, wrong):
     return runs
 
 
+# --- skills that the host did not know ---------------------------------------
+
+def unknown_calls(index):
+    """Count the calls of a skill that the host did not know, for each arm and by name, over every attempt.
+
+    The session made the name up. So one that is no single word is not repeated, because it could be a text.
+    """
+    found = defaultdict(Counter)
+    for path in index.glob("*.json"):
+        record = rules.read_json(path)
+        found[record["arm"]].update(f"`{name}`" if re.fullmatch(r"/?[\w:.-]{1,60}", name) else "a name of another form"
+                                    for name in record["unknown_skills"])
+    return found
+
+
+def with_names(calls):
+    """Show a count, and its names beside it."""
+    return f"{calls.total()} ({', '.join(f'{name} {n}' for name, n in sorted(calls.items()))})" if calls else "0"
+
+
 # --- starting and idle cost --------------------------------------------------
 
 def idle_characters():
@@ -137,14 +157,15 @@ def count_starts(requests, starts_out, frozen, hashes):
     # The plan refuses a part of the test. The cap and the host are not used, because nothing is launched.
     plan, wanted, config = run_starts.make_plan(run_starts.read_command([str(part) for part in argv]), claude="not used")
     work = rules.finished_work(plan, starts_out)
-    skill, found = config["starts"]["skill"], {}
+    skill, found, unknown = config["starts"]["skill"], {}, unknown_calls(work.index)
     for name in run_starts.LISTS:
         mine = [slot for slot in plan.slots if wanted[slot.key] == name]
         done = [next(a for a in work.done[slot.key] if a.counts) for slot in mine if work.state(slot) == "done"]
         seen = Counter(one for attempt in done for one in
                        run_starts.skills_started(rules.read_json(work.index / f"{attempt.id}.json"), work.index))
         found[name] = {"of": len(mine), "attempts": sum(len(work.done[slot.key]) for slot in mine),
-                       "lost": len(mine) - len(done), "started": seen.pop(skill, 0), "others": dict(sorted(seen.items()))}
+                       "lost": len(mine) - len(done), "started": seen.pop(skill, 0), "others": dict(sorted(seen.items())),
+                       "unknown": unknown[run_starts.ARMS[name]]}
     if [found[name]["of"] for name in run_starts.LISTS] != [30, 30]:
         raise Refused("the test of starting does not hold 30 requests for each list")
     return found
@@ -312,8 +333,9 @@ CHECKS = {"investigate": "`investigate`", "investigate-plan": "`investigate --pl
 
 
 def arm_lines(table, states, out, replies):
-    """Attempts, lost slots, changes in the neutral copies, and the middle cost and time of a run. For every arm."""
+    """Attempts, lost slots, the middle cost and time of a run, changes in the neutral copies, and unknown skills. For every arm."""
     rows, causes, names = [], Counter(), {**{arm: ARM_NAMES[arm] for arm in (*PART_1, *PART_2)}, **CHECKS}
+    unknown = unknown_calls(out / "index")
     single = rules.read_json(out / rules.TABLES["investigate"])["slots"]
     judged = {(case, arm) for case, arm, found in replies if found is not None}
     for arm, name in names.items():
@@ -329,14 +351,15 @@ def arm_lines(table, states, out, replies):
                      sum(slot["id"] is None for slot in mine), len(ungraded),
                      f"${median(r['cost_usd'] for r in records):.2f}" if records else "-",
                      f"{median(r['seconds'] for r in records):.0f} s" if records else "-",
-                     sum(changes.values()), sum(traces.values())])
+                     sum(changes.values()), sum(traces.values()), with_names(unknown[arm])])
     path = out / "index" / "attempts.csv"
     if path.exists():
         with open(path, encoding="utf-8", newline="") as file:
             causes.update((names[row["arm"]], f"{row['cause']}: {row['code']}") for row in csv.DictReader(file)
                           if row["counts"] == "False")
     lines = ["## The arms", "", *table_lines(["Arm", "Slots", "Attempts", "Lost runs", "Lost gradings", "Middle cost", "Middle time",
-                                               "Changes in the neutral copies", "Traces left in them"], rows)]
+                                               "Changes in the neutral copies", "Traces left in them",
+                                               "Calls of a skill that the host did not know"], rows)]
     if causes:
         lines += table_lines(["Arm", "Why an attempt did not count", "Times"], [[*name, times] for name, times in sorted(causes.items())])
     return lines
@@ -363,7 +386,8 @@ def beside_lines(starting_bars, starts, reader, replies, beside, second):
     for name in run_starts.LISTS:
         others = ", ".join(f"{skill} {number}" for skill, number in starts[name]["others"].items()) or "none"
         lines.append(f"- List `{name}`: attempts: {starts[name]['attempts']}, sessions lost: {starts[name]['lost']}. "
-                     f"Starts of other skills: {others}.")
+                     f"Starts of other skills: {others}. Calls of a skill that the host did not know: "
+                     f"{with_names(starts[name]['unknown'])}.")
     lines += ["", "## The six checks of `investigate`", "",
               *table_lines(["Case", "Form", "Lines passed"],
                            [[case, "with `--plan`" if arm == "investigate-plan" else "without `--plan`",

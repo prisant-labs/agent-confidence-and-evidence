@@ -323,7 +323,8 @@ def whole_test(root):
     """From the records to the report, with one lost slot in the Plain arm. The marks are those of the clean pass."""
     runs = clean_pass()
     runs["plain"]["a-1", 3] = None
-    world = World(root, runs)
+    world = World(root, runs, unknown={("a-1", "plain", 3): ["noop"], ("a-2", "plain", 1): ["noop", "check"],
+                                       ("a-4", "investigate-plan", 1): [f"{SECRET} | and more"]})
     expect(world.hand_over() == (144, 1, 250), "the lost slot")
     refuses(lambda: draw.make("reader", world.keys, world.out, quiet), "still open")
     code, lines = world.grade(Host(runs), parallel=6)
@@ -369,6 +370,11 @@ def whole_test(root):
                   "graded alone", "| `investigate --plan` | 3 | 3 | 0 | 0 |", "| Plain prompt | 36 | 36 | 1 | 0 |",
                   "List `trust`: attempts: 30, sessions lost: 1."):
         expect(words in page, (words, page[:200]))
+    # The calls of unknown skills in every attempt, the lost ones too. A name that could be a text is not repeated.
+    for line in (r"\| Plain prompt \| 36 .*\| 3 \(`check` 1, `noop` 2\) \|", r"\| Statuses \| 36 .*\| 0 \|",
+                 r"\| `investigate --plan` \| 3 .*\| 1 \(a name of another form 1\) \|",
+                 r"- List `trust`: .* the host did not know: 2 \(`check` 2\)\.", r"- List `other`: .* the host did not know: 2 \(`noop` 2\)\."):
+        expect(re.search(rf"^{line}$", page, re.M), line)
     # The sentence about the side claims belongs to part 1 alone, and this lead does not need them.
     expect("needs the side claims" not in page and "Without the traps that only a note caught, the Ordinary prompt leads by majority: -2." in page, page[:200])
     expect(command(*scored)[0] == 1, "the report was written over")

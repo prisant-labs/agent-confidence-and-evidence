@@ -160,7 +160,8 @@ The runner writes the record before the first session starts, with the state `st
 | `tokens` | The usage of the whole conversation, or `null` when it is unknown |
 | `steps` | For each step: its state, `void`, skill, exit code, the ending that the host gave, turns, and the total cost so far |
 | `refused_calls` | The tools of the calls that the host refused |
-| `skills_called` | The skills that the model called itself, up to the first fault in the events. A skill in the prompt is not listed |
+| `skills_called` | The skills that the model called itself, up to the first fault in the events, the result or a second first event. A skill in the prompt is not listed, and neither is one that the host did not know |
+| `unknown_skills` | The skills that the model called and the host did not know. Such a call ran nothing, and it is no violation |
 | `draft` | The two facts about the draft, for a two-step run |
 | `names_found` | Words in the output that could tell a grader the arm. It is a flag, and it removes nothing |
 | `files` | The hash of every file that a finished run left. A run that broke or still goes on lists none |
@@ -197,12 +198,12 @@ One rule covers everything: what the judge does not understand keeps the run out
 - The session called a tool that the arm does not have, even if the call was refused.
 - A file tool used or reported a path outside the case copy and the plugin copy. A pattern counts by where it can lead.
 - A call lacks a field that the judge needs.
-- The session called a skill that its own plugin copy does not hold.
+- The session called a skill that its own plugin copy does not hold, and the host did not answer that it knows no such skill.
 - A step with a plugin did not read the rules page.
 
 **What is left.** The session changed its inputs or its plugin copy. The usage names a second model. The result gives no usable cost.
 
-An outside call is excused only when the stream shows that the host refused it and did not run it. A call of a skill that the step does not have is never excused. An error alone is no excuse, because an error can follow a read. A failed read inside the folders is normal, and it voids nothing.
+An outside call is excused only when the stream shows that the host refused it and did not run it. A call of a skill that the step does not have is excused only if the host's answer is an error that reads exactly `<tool_use_error>Unknown skill: NAME</tool_use_error>`, with the name that was called. A refusal does not excuse it. An error alone is no excuse, because an error can follow a read. A failed read inside the folders is normal, and it voids nothing.
 
 A new Claude Code version may add a built-in plugin or skill. Every run is then void until the list in `arms.json` is updated.
 
@@ -213,7 +214,7 @@ Compare the number of void runs in each arm before you compare results. An arm t
 - The host counts the cost of the whole conversation, so the second step reports the total of both.
 - The host applies a limit to the new session only. So the second step gets the limit minus the cost so far.
 - The host checks the limit between model calls, so a run can pass it by the price of one call. A run that finished anyway still counts, and the record shows the overrun.
-- A missing cost is unknown, and it is never zero. A session that was stopped has no reported cost. A cost is also unknown when two results give different totals, or when a total is no plain number.
+- A missing cost is unknown, and it is never zero. A session that was stopped has no reported cost. A cost is also unknown when two results give different totals, when a total is no plain number, or when a line of the events cannot be read. The largest total that can still be read is then the least cost, even if its line lacks its end.
 - One clock covers all steps. The runner looks at it right before each launch, and again when the session has ended. A session that ends too late counts as a timeout, and it keeps its cost. Stopping a session takes about a minute at most.
 
 ## The whole test
@@ -349,7 +350,7 @@ python run_starts.py run REQUESTS OUTPUT_FOLDER --frozen freeze.json --hashes re
 `REQUESTS` holds one folder for each of the two writers, with `note.md` and `requests.json`. Each writer gives 15 requests for each list, and `arms.json` says how many of each kind. Anything else is refused without `--partial`. A request that begins with `/` or `-` is refused, and the whole test with it, because the host would take it for a command or an option. Give this test an output folder of its own. The cap, the repeats, the stops and the exit codes are those of the batch. Each list counts as an arm, so more than two lost sessions in a list stop the work. `--other` names the output folder of the arms.
 
 - **The plugin.** Each session loads the whole plugin under its real name. A description of more than 155 characters is cut there, and gets "…". A shorter one stays as it is, because a host shows it in full.
-- **What counts.** A start is a call of the Skill tool for `check`, with or without the plugin's name. The call must come from the session itself, after a sound first event and before any fault in the events. Then the start is final. If the money, the time or the connection ends after it, the session still counts as a start. A broken rule or a wrong setup does not count.
+- **What counts.** A start is a call of the Skill tool for `check`, with or without the plugin's name. The call must come from the session itself, after a sound first event, and before the result, a second first event or any fault in the events. A call that the host answers with "Unknown skill" ran nothing, and it is no start. Any other start is final. If the money, the time or the connection ends after it, the session still counts as a start. A broken rule or a wrong setup does not count.
 - **One observation.** The runner saves the calls in the record under `skills_called`. The repeat rule and the report both read them there, and nothing reads the events a second time.
 - **Two reasons of the judge do not apply here.** A session that starts no skill need not read the rules page. It may also call each skill that its host lists.
 - **No early stop.** A session that started `check` runs to its end. A stopped session would report no cost, and the cap would then count its full limit.
