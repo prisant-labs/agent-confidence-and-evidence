@@ -138,18 +138,21 @@ def check_case(case, part):
 
 # --- what a session gets -----------------------------------------------------
 
+def hash_files(files):
+    """Hash named bytes together, in the order of their names."""
+    return sha256("".join(f"{name}\0{sha256(files[name])}\n" for name in sorted(files)).encode())
+
+
 def tree_hash(folder, names=("",)):
     """Hash the files under a folder, or only the named files and folders in it."""
-    digest = hashlib.sha256()
     tops = [folder / name for name in names]
     paths = {p for top in tops for p in ([top] if top.is_file() else top.rglob("*")) if p.is_file()}
-    for path in sorted(paths):
-        digest.update(f"{path.relative_to(folder).as_posix()}\0{sha256(path.read_bytes())}\n".encode())
-    return digest.hexdigest()
+    return hash_files({path.relative_to(folder).as_posix(): path.read_bytes() for path in paths})
 
 
-def input_hash(work, part):
-    return tree_hash(work, (CASE_FILE[part], "sources"))
+def input_hash(run):
+    """Hash what the session was given to work with. A document that it writes beside that does not count."""
+    return tree_hash(run["work"], run["inputs"])
 
 
 def build_plugin(config, spec, folder, freeze):
@@ -258,17 +261,21 @@ def still_held(path):
     return False
 
 
-def run_process(command, cwd, env, seconds, events_path, errors_path):
+def run_process(command, cwd, env, deadline, events_path, errors_path):
     """Run with a closed input. Return the exit code, and whether the time ran out.
 
+    The exit code is None when no time was left to start at all.
     Output goes to files, so a stopped session keeps its events.
     """
     with open(events_path, "wb") as out, open(errors_path, "wb") as errors:
         hold(out)
+        if time.monotonic() >= deadline:
+            return None, True
         process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                    stdout=out, stderr=errors, start_new_session=os.name != "nt")
         try:
-            return process.wait(timeout=seconds), False
+            code = process.wait(timeout=max(0, deadline - time.monotonic()))
+            return code, time.monotonic() > deadline
         except BaseException as error:
             if not stop_process(process):
                 raise StillRunning(f"process {process.pid} could not be stopped") from error
@@ -298,8 +305,21 @@ def total_cost(result, before):
     A resumed session reports the cost of the whole conversation, so the total never falls.
     """
     cost = result.get("total_cost_usd")
-    known = isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= before
+    # A Boolean is a number in Python, and it is no cost.
+    known = type(cost) in (int, float) and math.isfinite(cost) and cost >= before
     return cost if known else None
+
+
+def read_cost(events, session, before):
+    """Return the total so far, or None when it is not certain, and the least that was spent.
+
+    A total is certain when every result belongs to this conversation and gives the same plain number.
+    """
+    results = [event for event in events if event.get("type") == "result"]
+    totals = {total_cost(result, before) for result in results}
+    least = max([before, *(totals - {None})])
+    certain = totals == {least} and all(result.get("session_id") == session for result in results)
+    return (least if certain else None), least
 
 
 def count_tokens(result):
@@ -372,6 +392,10 @@ def save_record(run, record):
             time.sleep(pause)
 
 
+def slot_name(case, arm, number):
+    return sha256(f"{case}\0{arm}\0{number}".encode())[:32]
+
+
 def claim_slot(index, slot, run_id, repeat):
     """Take the next attempt of a slot. Refuse a second one unless the caller asks for it."""
     claims = index / "claims"
@@ -389,7 +413,7 @@ def claim_slot(index, slot, run_id, repeat):
 
 # --- one run -----------------------------------------------------------------
 
-def run_step(run, record, step, number, seconds, spent):
+def run_step(run, record, step, number, deadline, spent):
     """Run one invocation, judge it, and write what it showed into the record."""
     kit = run["kit"] if "skill" in step else None
     events_path = run["index"] / f"{record['id']}.step{number}.events.jsonl"
@@ -397,11 +421,14 @@ def run_step(run, record, step, number, seconds, spent):
     # Until this step ends, the record must not look like that of a finished run.
     record.update(state="started", cost_usd=None, cost_at_least_usd=spent)
     save_record(run, record)
-    code, timed_out = run_process(command, run["work"], run["env"], seconds, events_path,
+    code, timed_out = run_process(command, run["work"], run["env"], deadline, events_path,
                                   events_path.with_name(f"{record['id']}.step{number}.stderr.txt"))
     events, broken = read_stream(events_path.read_bytes())
     result = last_result(events)
-    state, cost = step_state(result, code, timed_out), total_cost(result, spent)
+    state, (cost, least) = step_state(result, code, timed_out), read_cost(events, run["session"], spent)
+    if code is None:
+        # Nothing was launched, so nothing was spent.
+        cost, record["error"] = spent, f"step {number} did not start: no time was left"
     try:
         seen = review(events, broken, expected_setup(run, record, kit), finished=state == "ok")
     except Exception as error:
@@ -410,7 +437,7 @@ def run_step(run, record, step, number, seconds, spent):
     reasons = seen["reasons"]
     if state == "ok" and cost is None:
         reasons.append("the result gives no usable cost")
-    if input_hash(run["work"], record["part"]) != record["case_sha256"]:
+    if input_hash(run) != record["case_sha256"]:
         reasons.append("the session changed its inputs")
     if run["kit"] and tree_hash(run["kit"]) != record["plugin_sha256"]:
         reasons.append("the session changed the plugin copy")
@@ -423,14 +450,12 @@ def run_step(run, record, step, number, seconds, spent):
                   void_reasons=record["void_reasons"] + reasons,
                   refused_calls=record["refused_calls"] + seen["refused"],
                   skills_called=record["skills_called"] + seen["skills"], cost_usd=cost,
-                  cost_at_least_usd=spent if cost is None else cost, tokens=count_tokens(result))
+                  cost_at_least_usd=least, tokens=count_tokens(result))
     return result
 
 
-def why_not_start(record, seconds, document):
+def why_not_start(record, document):
     """Return the state and the reason that keep a step from starting, or None."""
-    if seconds <= 0:
-        return "timeout", "no time was left"
     if record["cost_at_least_usd"] >= record["limit_usd"]:
         return "over-budget", "no money was left"
     if document and document.exists():
@@ -447,19 +472,19 @@ def run_steps(run, record):
     draft = output = None
     for number, step in enumerate(run["arm"]["steps"], 1):
         document = run["work"] / step["makes"] if "makes" in step else None
-        seconds = deadline - time.monotonic()
-        trouble = why_not_start(record, seconds, document)
+        trouble = why_not_start(record, document)
         if trouble:
             record.update(state=trouble[0], error=f"step {number} did not start: {trouble[1]}")
             return output
         draft = output
-        result = run_step(run, record, step, number, seconds, record["cost_at_least_usd"])
-        reply = str(result.get("result") or "").replace("\r\n", "\n")
+        reply = run_step(run, record, step, number, deadline, record["cost_at_least_usd"]).get("result")
+        is_text = isinstance(reply, str)
         if document:
             output = read_document(document)
         else:
-            output = reply.encode("utf-8") if reply.strip() else None
-        if record["state"] == "ok" and output is None:
+            output = reply.replace("\r\n", "\n").encode("utf-8") if is_text and reply.strip() else None
+        # The judge has already refused a reply that is no text.
+        if record["state"] == "ok" and output is None and (document or is_text):
             record.update(state="no-output", error=f"step {number} left no {step.get('makes', 'reply')}")
         if draft and output:
             now = read_document(run["work"] / run["arm"]["steps"][number - 2]["makes"])
@@ -484,12 +509,29 @@ def save_output(run, record, output):
         (run["index"] / f"{record['id']}.rejected.md").write_bytes(output)
 
 
-def carry_out(run, record):
-    """Run the session part. Whatever breaks from here on ends up in the record."""
+def list_files(run, record):
+    """Hash every file that a run left, so that a restart can see whether one is missing or changed."""
+    found = [path for folder in (run["index"], run["outputs"]) for path in folder.glob(f"{record['id']}.*")
+             if path.suffix not in (".json", ".tmp")]
+    return {path.relative_to(run["index"].parent).as_posix(): sha256(path.read_bytes()) for path in sorted(found)}
+
+
+def carry_out(run, record, accepted, repeat):
+    """Run the session part, unless something differs from what the caller accepted.
+
+    Whatever breaks from the first session on ends up in the record.
+    """
+    differ = [name for name, value in accepted.items() if record[name] != value]
+    if differ:
+        raise Refused(f"{', '.join(differ)} of {record['case']}: this changed after it was accepted")
+    for folder in (run["outputs"], run["index"]):
+        folder.mkdir(parents=True, exist_ok=True)
+    record["attempt"] = claim_slot(run["index"], record["slot"], record["id"], repeat)
     began = time.monotonic()
     save_record(run, record)
     try:
         save_output(run, record, run_steps(run, record))
+        record["files"] = list_files(run, record)
     except BaseException as error:
         record.update(state="failed", output=None, error=f"{type(error).__name__}: {error}"[:500])
         if isinstance(error, StillRunning):
@@ -507,17 +549,18 @@ def new_record(run, config_bytes, version, case, arm_name, number, settings, fre
     """Describe the run before it starts. The README explains each field."""
     run_id, part = uuid.uuid4().hex, run["arm"]["part"]
     return {
-        "id": run_id, "slot": sha256(f"{case}\0{arm_name}\0{number}".encode())[:32], "attempt": None,
+        "id": run_id, "slot": slot_name(case, arm_name, number), "attempt": None,
         "case": case, "arm": arm_name, "part": part, "run": number,
         "state": "started", "error": None, "void": False, "void_reasons": [], "output": None,
         "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "seconds": None,
         **settings, "effort": run["config"]["effort"],
         "cost_usd": None, "cost_at_least_usd": 0.0, "over_limit_usd": None, "tokens": None,
-        "steps": [], "refused_calls": [], "skills_called": [], "draft": None, "names_found": [],
-        "left_running": False, "host_version": version,
+        "steps": [], "refused_calls": [], "skills_called": [], "draft": None, "names_found": [], "files": {},
+        # A process of this run has the session in its command line, and it works in the first folder.
+        "session": run["session"], "folders": run["folders"], "left_running": False, "host_version": version,
         "config_sha256": sha256(config_bytes), "runner_sha256": RUNNER_FILES,
         "plugin_sha256": tree_hash(run["kit"]) if run["kit"] else None,
-        "case_sha256": input_hash(run["work"], part),
+        "case_sha256": input_hash(run),
         "claim_sha256": None, "frozen_sha256": freeze["sha256"] if freeze else None}
 
 
@@ -534,10 +577,11 @@ def choose_settings(config, given, freeze):
 
 
 def run_case(case, arm_name, number, out, limit=None, *, claude=None, model=None, timeout=None,
-             repeat=False, frozen=None, claim=None):
+             repeat=False, frozen=None, claim=None, accepted=None):
     """Run one case in one arm, and return its record. Raise Refused when nothing was run.
 
     `claim` is for the arms that ask for one. The record keeps its hash, and never its words.
+    `accepted` gives values that the record must show before a session starts, such as `case_sha256`.
     """
     freeze = load_freeze(frozen) if frozen else None
     config_bytes = read_source(CONFIG, freeze)
@@ -555,6 +599,8 @@ def run_case(case, arm_name, number, out, limit=None, *, claude=None, model=None
         run = {"config": config, "arm": arm, "claude": claude or find_claude(None),
                "session": str(uuid.uuid4()), "env": session_env(config["isolation"]),
                "work": Path(work).resolve(), "kit": Path(kit).resolve() if "plugin" in arm else None,
+               "folders": [str(Path(folder).resolve()) for folder in (work, kit)],
+               "inputs": (CASE_FILE[arm["part"]], "sources"),
                "outputs": out / "outputs", "index": out / "index"}
         shutil.copytree(case, run["work"], dirs_exist_ok=True)
         if run["kit"]:
@@ -564,10 +610,7 @@ def run_case(case, arm_name, number, out, limit=None, *, claude=None, model=None
             raise Refused(f"the host is {version}, not {freeze['host_version']}")
         record = new_record(run, config_bytes, version, case.name, arm_name, number, settings, freeze)
         record["claim_sha256"] = sha256(claim.encode("utf-8")) if claim else None
-        for folder in (run["outputs"], run["index"]):
-            folder.mkdir(parents=True, exist_ok=True)
-        record["attempt"] = claim_slot(run["index"], record["slot"], record["id"], repeat)
-        return carry_out(run, record)
+        return carry_out(run, record, accepted or {}, repeat)
 
 
 def main(argv=None):

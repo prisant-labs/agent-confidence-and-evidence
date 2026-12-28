@@ -9,14 +9,23 @@
     "runs": 3,
     "attempts": 3,
     "lost_slots": 2,
-    "outside_in_a_row": 2
+    "outside_in_a_row": 2,
+    "cases": {
+      "1": ["a-1", "a-2", "a-3", "a-4", "a-5", "a-6", "b-1", "b-2", "b-3", "b-4", "b-5", "b-6"],
+      "2": ["a-p1", "a-p2", "a-p3", "b-p1", "b-p2", "b-p3"]
+    }
   },
   "starts": {
     "limit_usd": 0.3,
     "timeout_seconds": 300,
     "description_characters": 155,
     "skill": "check",
-    "plugin": [".claude-plugin", "references", "skills"]
+    "plugin": [".claude-plugin", "references", "skills"],
+    "writers": 2,
+    "requests": {
+      "trust": {"earlier-answer": 5, "file": 5, "pasted": 5},
+      "other": {"proofread": 3, "code": 3, "summary": 3, "new-question": 3, "other-sense": 3}
+    }
   },
   "isolation": {
     "status": "provisional",

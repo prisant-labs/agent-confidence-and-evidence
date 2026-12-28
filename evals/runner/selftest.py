@@ -24,8 +24,8 @@ from run_case import Refused, run_case  # noqa: E402
 HERE = Path(__file__).resolve().parent
 CONFIG = json.loads((HERE / "arms.json").read_text(encoding="utf-8"))
 MODEL = CONFIG["model"]
-# The first two waits add up to less than the last one, so the summary is printed even then.
-POOL_SECONDS, SINGLE_SECONDS, ALL_SECONDS = 28, 6, 55
+# The first wait and five single ones add up to less than the last, so the summary is printed even then.
+POOL_SECONDS, SINGLE_SECONDS, ALL_SECONDS = 28, 5, 55
 
 # The stand-in plays one prepared step for each invocation, in the form of the host's events.
 STAND_IN = r'''
@@ -139,6 +139,7 @@ MARKED = ("Water the basil daily [C1: Low, look here].\n\n## Claims and evidence
           "1 of 1 claims rated. 1 needs a look: C1.\n")
 COPY = {"files": {"draft.annotated.md": MARKED}, "result": {"total_cost_usd": 0.3}}
 OUTSIDE = ["Read", {"file_path": "{outside}"}]
+TASK_DATE = "Task, given on 22 June 2026.\n\n"
 
 
 class Bench:
@@ -148,7 +149,7 @@ class Bench:
         self.root = Path(tempfile.mkdtemp(dir=root))
         self.case, self.out = self.root / "case-one", self.root / "out"
         (self.case / "sources").mkdir(parents=True)
-        (self.case / runner.CASE_FILE[part]).write_text("Water the basil.\n")
+        (self.case / runner.CASE_FILE[part]).write_text((TASK_DATE if part == 2 else "") + "Water the basil.\n")
         (self.case / "sources" / "note.txt").write_text("The pot is 20 cm wide.\n")
         self.log = self.root / "calls.jsonl"
         stand_in, scenario = self.root / "stand_in.py", self.root / "scenario.json"
@@ -408,6 +409,15 @@ def lower_total_is_unknown(root):
     expect(record["output"] is None, "graded")
 
 
+def uncertain_total_is_unknown(least, *results, **call):
+    """Check that a total which is not certain is unknown, and that the largest amount is kept."""
+    def check(root):
+        record = Bench(root, {**call, "results": list(results) or [{}]}).run()
+        expect(record["cost_usd"] is None and record["cost_at_least_usd"] == least, record)
+        expect(record["output"] is None, "graded")
+    return check
+
+
 def timeout_leaves_unknown_cost(root):
     bench = Bench(root, DRAFT, {**COPY, "sleep": 25}, part=2)
     began = time.monotonic()
@@ -416,6 +426,14 @@ def timeout_leaves_unknown_cost(root):
     expect(record["cost_usd"] is None and record["cost_at_least_usd"] == 0.2, record)
     expect(time.monotonic() - began < 15, "the session was not stopped")
     expect(record["timeout_seconds"] == 3 and record["host_version"] == "9.9.9", record)
+
+
+def calls_are_kept(wanted, **call):
+    """Check which calls of a skill the record keeps. Only what came before any fault in the stream is certain."""
+    def check(root):
+        record = Bench(root, {"no_rules": True, **call}).run(timeout=2 if call.get("sleep") else 20)
+        expect(record["skills_called"] == wanted, (record["skills_called"], record["void_reasons"]))
+    return check
 
 
 def second_run_refused(root):
@@ -526,22 +544,43 @@ def broken_judge_keeps_the_cost(root):
     expect(record["cost_usd"] == 0.01, record)
 
 
-def no_launch_after_deadline(root):
-    late, launched, original, clock = [0], [], runner.run_process, runner.time
+def late(root, before, *calls, **options):
+    """Run with a clock that jumps past the deadline, before the last launch or while its session ends."""
+    late_by, saved, clock, original, processes = [0], [], runner.time, runner.save_record, runner.subprocess
 
-    def launch(*args):
-        launched.append(args)
-        done = original(*args)
-        late[0] = 1000
-        return done
-    runner.run_process = launch
-    runner.time = Altered(clock, monotonic=lambda: clock.monotonic() + late[0])
+    def save(run, record):
+        original(run, record)
+        saved.append(record["state"])
+        # The first save is that of the new record. Each step then saves once before its launch.
+        if before and saved.count("started") == 1 + len(calls):
+            late_by[0] = 1000
+
+    class Slow(subprocess.Popen):
+        def wait(self, timeout=None):
+            code = super().wait(timeout)
+            late_by[0] = 0 if before else 1000
+            return code
+    runner.save_record, runner.subprocess = save, processes if before else Altered(processes, Popen=Slow)
+    runner.time = Altered(clock, monotonic=lambda: clock.monotonic() + late_by[0])
+    bench = Bench(root, *calls, **options)
     try:
-        record = Bench(root, DRAFT, COPY, part=2).run("workflow")
+        return bench, bench.run("workflow" if len(calls) == 2 else "statuses")
     finally:
-        runner.run_process, runner.time = original, clock
-    expect(len(launched) == 1, "the second step was launched")
-    expect(record["state"] == "timeout" and record["cost_usd"] == 0.2, record)
+        runner.save_record, runner.time, runner.subprocess = original, clock, processes
+
+
+def time_ends_before_the_launch(root):
+    """Saving the record can take the last of the time. Then nothing is launched, and nothing was spent."""
+    bench, record = late(root, True, DRAFT, COPY, part=2)
+    expect(len(bench.calls()) == 1, "the second step was launched")
+    expect(record["state"] == "timeout" and record["cost_usd"] == 0.2 and not record["output"], record)
+    bench, record = late(root, True, {})
+    expect(not bench.log.exists() and record["state"] == "timeout" and record["cost_usd"] == 0, record)
+
+
+def late_finish_keeps_its_cost(root):
+    bench, record = late(root, False, {})
+    expect(record["state"] == "timeout" and record["output"] is None and record["cost_usd"] == 0.01, record)
 
 
 def stop_is_bounded(root):
@@ -576,6 +615,11 @@ def tool(name, given, **how):
     return {"tools": [[name, given, how]]}
 
 
+CALL = tool("Skill", {"skill": "kit:check"})
+FOREIGN = {"type": "assistant", "parent_tool_use_id": None, "session_id": "other", "message": {"content": [
+    {"type": "tool_use", "id": "f", "name": "Skill", "input": {"skill": "kit:check"}}]}}
+
+
 CHECKS = {
     "sound: every arm is graded": every_arm_is_graded,
     "sound: harmless calls are graded": harmless_calls_are_graded,
@@ -608,6 +652,10 @@ CHECKS = {
     "stream: two calls with one id": kept_out("share an id", {"tools": [
         ["Read", {"file_path": "answer.md"}, {"id": "a"}], ["Read", {"file_path": "answer.md"}, {"id": "a"}]]}),
     "stream: a blank reply": kept_out("left no reply", {"result": {"result": " \n"}}, state="no-output"),
+    "stream: a reply that is no text": kept_out(
+        "not understood: result", {"result": {"result": {"foo": "x"}}}),
+    "stream: a reply that is null": kept_out("not understood: result", {"result": {"result": None}}),
+    "stream: a result without a reply": kept_out("not understood: result", {"without": ["result"]}),
     "stream: a failed run": kept_out("None", {"result": {"is_error": True}, "exit": 1}, state="failed"),
     "stream: a hook event": kept_out(
         "not understood", {"events": [{"type": "system", "subtype": "hook_started"}]}),
@@ -671,6 +719,8 @@ CHECKS = {
     "tool: an edit in the plugin copy": kept_out(
         "does not have: Edit", tool("Edit", {"file_path": "{kit}/references/confidence.md"})),
     "tool: a skill of nobody": kept_out("a skill that", tool("Skill", {"skill": "other:thing"})),
+    "tool: a refused skill of nobody": kept_out(
+        "a skill that", tool("Skill", {"skill": "other:thing"}, error=True, denied=True)),
     "tool: a shell call": kept_out("does not have: Bash", tool("Bash", {"command": "ls"})),
     "tool: a refused shell call": kept_out(
         "does not have: Bash", tool("Bash", {"command": "ls"}, error=True, denied=True)),
@@ -700,11 +750,27 @@ CHECKS = {
     "money: a first step without a cost": stops_after_step_one(
         "no usable cost", {**DRAFT, "without": ["total_cost_usd"]}, cost=None),
     "money: a total that falls is unknown": lower_total_is_unknown,
+    "money: two totals that differ": uncertain_total_is_unknown(
+        1.8, {"total_cost_usd": 1.8}, {"total_cost_usd": 0.1}),
+    "money: a total of another conversation": uncertain_total_is_unknown(0.4, {"session_id": "other", "total_cost_usd": 0.4}),
+    "money: a total that is a Boolean": uncertain_total_is_unknown(0, {"total_cost_usd": False}),
+    "money: a total that is text": uncertain_total_is_unknown(0, {"total_cost_usd": "0.1"}),
     "money: an overrun is recorded and graded": overrun_is_recorded,
     "money: a run over its limit is recorded once": over_budget,
     "money: nothing left for the second step": stops_after_step_one(
         "no money was left", {**DRAFT, "result": {"total_cost_usd": 0.5}}, "over-budget", cost=0.5),
     "time: a stopped session has an unknown cost": timeout_leaves_unknown_cost,
+
+    "calls: a whole stream": calls_are_kept(["kit:check"], **CALL),
+    "calls: a stream that breaks after the call": calls_are_kept(["kit:check"], **CALL, tail='{"half'),
+    "calls: the time runs out after the call": calls_are_kept(["kit:check"], **CALL, sleep=25),
+    "calls: a call of another conversation": calls_are_kept([], events=[FOREIGN]),
+    "calls: only that call before the time runs out": calls_are_kept([], events=[FOREIGN], sleep=25),
+    "calls: a call after a foreign event": calls_are_kept([], events=[{**FOREIGN, "message": {"content": []}}], **CALL),
+    "calls: no first event": calls_are_kept([], **CALL, firsts=0, sleep=25),
+    "calls: another setup": calls_are_kept([], **CALL, first={"model": "other"}),
+    "calls: a call after an event that cannot be read": calls_are_kept(
+        [], tools=[["Read", {"file_path": "answer.md"}, {"cut": True, "silent": True}], *CALL["tools"]]),
 
     "record: it exists before the session starts": record_comes_first,
     "record: breakage after spending is recorded": breakage_is_recorded,
@@ -729,7 +795,8 @@ CHECKS = {
 }
 ALONE = {
     "record: a broken judge keeps the cost": broken_judge_keeps_the_cost,
-    "time: no step starts after the deadline": no_launch_after_deadline,
+    "time: it ends just before a launch": time_ends_before_the_launch,
+    "time: a late finish keeps its cost": late_finish_keeps_its_cost,
     "time: stopping a session has a limit": stop_is_bounded,
     "time: a session that cannot be stopped is recorded": unstoppable_is_recorded,
 }
@@ -755,6 +822,13 @@ def main(checks, alone):
     faulthandler.dump_traceback_later(ALL_SECONDS, exit=True)
     os.environ["CLAUDE_SELFTEST"] = os.environ["ANTHROPIC_SELFTEST"] = "1"
     root = tempfile.mkdtemp(prefix="st-")
+    try:
+        # Where a sandbox denies one of these, every check would wait for its time to run out.
+        os.mkdir(os.path.join(root, "first"))
+        subprocess.run([sys.executable, "-I", "-S", "-c", ""], stdin=subprocess.DEVNULL, timeout=SINGLE_SECONDS, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        shutil.rmtree(root, ignore_errors=True)
+        sys.exit(f"No check ran. This place allows no folder in a temporary folder, or no child process: {error}")
     pool = ThreadPoolExecutor(8)
     waiting = {pool.submit(attempt, check, root): name for name, check in checks.items()}
     try:

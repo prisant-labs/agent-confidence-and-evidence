@@ -24,7 +24,10 @@ class Unclear(Exception):
 # --- the stream --------------------------------------------------------------
 
 def read_stream(raw):
-    """Return the events, and what is wrong with the lines that hold them."""
+    """Return the events, and what is wrong with the lines that hold them.
+
+    A line that cannot be read leaves an empty event in its place.
+    """
     lines = raw.split(b"\n")
     rest = lines.pop()
     events, broken = [], []
@@ -33,10 +36,10 @@ def read_stream(raw):
             event = json.loads(line.decode("utf-8"))
         except ValueError:
             event = None
-        if isinstance(event, dict):
-            events.append(event)
-        else:
+        if not isinstance(event, dict):
+            event = {}
             broken.append(f"line {number} of the events cannot be read")
+        events.append(event)
     if rest:
         broken.append("the events end in half a line")
     return events, broken
@@ -134,6 +137,8 @@ def _collect(event, want, calls, answers, denied):
     """Sort one event into the calls, the answers and the refusals. Return its faults."""
     if event["type"] != "result" and (event["type"], event.get("subtype")) not in KNOWN_EVENTS:
         raise ValueError("an unknown kind")
+    if event.get("subtype") == "success" and not isinstance(event["result"], str):
+        raise TypeError("a reply that is no text")
     faults = [] if event["session_id"] == want["session"] else ["an event of another conversation"]
     if event.get("subtype") == "init":
         faults += _setup_faults(event, want)
@@ -216,15 +221,24 @@ def review(events, broken, want, finished):
     `want` holds what this step expects. `finished` is False for a session that was stopped or
     that failed, and its stream may then be incomplete. Return the reasons that keep the run out
     of grading, the names of the refused calls, and the skills called.
+
+    A call of a skill is certain when everything up to it is in order, from the first event on. What
+    breaks later cannot undo it.
     """
     folders = Folders(want["work"], want["kit"])
     reasons, refused, skills, was_read = [], [], [], set()
     calls, answers, denied = {}, {}, set()
+    in_order = bool(events) and (events[0].get("type"), events[0].get("subtype")) == ("system", "init")
     for event in events:
+        known = len(calls)
         try:
-            reasons += _collect(event, want, calls, answers, denied)
+            faults = _collect(event, want, calls, answers, denied)
         except MISSHAPEN:
-            reasons.append(f"an event that is not understood: {event.get('type')}/{event.get('subtype')}")
+            faults = [f"an event that is not understood: {event.get('type')}/{event.get('subtype')}"]
+        reasons += faults
+        in_order = in_order and not faults
+        skills += [str(given.get("skill")) for name, given in list(calls.values())[known:]
+                   if in_order and name == "Skill" and isinstance(given, dict)]
     for ident, (name, given) in calls.items():
         answer = answers.get(ident, {"error": False, "returned": None, "not_run": False})
         if name not in want["tools"]:
@@ -233,12 +247,13 @@ def review(events, broken, want, finished):
         # An error alone proves nothing, because it can follow a read.
         if answer["error"] and answer["not_run"] and ident in denied:
             refused.append(name)
-            continue
+            # A refusal excuses where a call wanted to go. The name of a skill is still checked.
+            if name != "Skill":
+                continue
         try:
             paths = _check_call(name, given, answer["returned"], folders, want)
             # A search can list a file without reading it.
             was_read |= paths if name == "Read" and not answer["error"] else set()
-            skills += [given["skill"]] if name == "Skill" else []
         except Unclear as why:
             reasons.append(f"{name}: {why}"[:500])
         except MISSHAPEN:

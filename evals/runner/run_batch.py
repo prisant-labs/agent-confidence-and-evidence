@@ -15,7 +15,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slots  # noqa: E402
-from run_case import CASE_FILE, Refused, check_case, find_claude, run_case, sha256, tree_hash  # noqa: E402
+from run_case import CASE_FILE, Refused, check_case, find_claude, run_case, sha256  # noqa: E402
 from slots import Plan, Slot  # noqa: E402
 
 OWN_FILES = slots.own_hashes("run_batch.py", "slots.py")
@@ -69,9 +69,10 @@ def first_defect(key, answer):
 
 
 def read_claims(keys, cases, names):
-    """Take one claim from each key. Nothing else leaves this function, not even in an error."""
+    """Take one claim from each key, and the hash of their list. Nothing else leaves this function, not even in an error."""
     try:
-        listed = json.loads((keys / slots.HASH_LIST).read_bytes())["sha256"]
+        list_bytes = (keys / slots.HASH_LIST).read_bytes()
+        listed = json.loads(list_bytes)["sha256"]
     except (KeyError, OSError, TypeError, ValueError):
         raise Refused(f"the keys folder needs its own list of hashes, {slots.HASH_LIST}") from None
     claims = {}
@@ -84,7 +85,7 @@ def read_claims(keys, cases, names):
             claims[name] = first_defect(json.loads(data), answer)
         except (KeyError, OSError, StopIteration, TypeError, ValueError):
             raise Refused(f"the key of {name} is missing, changed or not usable") from None
-    return claims
+    return claims, sha256(list_bytes)
 
 
 # --- the two commands --------------------------------------------------------
@@ -99,34 +100,43 @@ def make_plan(args, claude=None):
     hashes, list_hash = slots.check_hashes(cases, args.hashes) if args.hashes else (slots.hash_list(cases), None)
     parts = find_parts(cases, hashes)
     arms, single = rounds(config, parts), checks(config, parts)
+    wanted = {name: int(part) for part, names in config["batch"]["cases"].items() for name in names}
+    differ = sorted(name for name in {*wanted, *parts} if wanted.get(name) != parts.get(name))
+    slots.need_the_whole(args, differ and f"these cases are missing or not expected: {', '.join(differ)}")
     ours, others, claims = (arms, single, {}) if args.what == "arms" else (single, arms, {})
     if not ours:
         raise Refused("no case fits these arms")
+    pins = {"frozen_sha256": freeze and freeze["sha256"], "hashes_sha256": list_hash}
     if args.what == "investigate" and args.keys:
-        claims = read_claims(Path(args.keys).resolve(), cases, sorted({slot.case for slot in ours}))
+        claims, pins["keys_sha256"] = read_claims(Path(args.keys).resolve(), cases, sorted({slot.case for slot in ours}))
     elif args.what == "investigate" and not args.dry_run:
         raise Refused("missing: --keys")
     claude = claude or (None if args.dry_run else find_claude(args.claude))
 
+    checked = {slot.key for slot in single}
+
+    def accepted(key):
+        """What the record of a slot must show. A new one is held against it before its session starts."""
+        values = {"case_sha256": hashes[key[0]]}
+        if freeze:
+            values["frozen_sha256"] = freeze["sha256"]
+        if claims and key in checked:
+            values["claim_sha256"] = sha256(claims[key[0]].encode("utf-8"))
+        return values
+
     def launch(slot):
-        """Compare the freeze file and the case once more, and run the slot."""
-        if sha256(Path(args.frozen).read_bytes()) != freeze["sha256"]:
-            raise Refused("the freeze file changed")
-        if tree_hash(cases / slot.case) != hashes[slot.case]:
-            raise Refused(f"the case {slot.case} changed")
         return run_case(cases / slot.case, slot.arm, slot.run, out, claude=claude, repeat=True,
-                        frozen=args.frozen, claim=claims.get(slot.case))
+                        frozen=args.frozen, claim=claims.get(slot.case), accepted=accepted(slot.key))
 
     def belongs(record):
-        return (record["case_sha256"] == hashes[record["case"]]
-                and (freeze is None or record["frozen_sha256"] == freeze["sha256"]))
+        values = accepted((record["case"], record["arm"], record["run"]))
+        return all(record[name] == value for name, value in values.items())
 
-    batch, of_part = config["batch"], list(parts.values())
-    wanted = sum(len(spec.get("cases", ())) for spec in config["arms"].values())
-    notes = [f"Cases: {of_part.count(1)} of part 1, and {of_part.count(2)} of part 2. "
-             f"Slots: {len(arms)} for the arms, and {len(single)} of {wanted} for investigate."]
-    return Plan(slots=ours, launch=launch, limit=config["limit_usd"], settings=batch, belongs=belongs,
-                pins={"frozen_sha256": freeze and freeze["sha256"], "hashes_sha256": list_hash},
+    batch, found, names = config["batch"], list(parts.values()), config["batch"]["cases"]
+    checks_wanted = sum(len(spec.get("cases", ())) for spec in config["arms"].values())
+    notes = [f"Cases: {found.count(1)} of {len(names['1'])} of part 1, and {found.count(2)} of {len(names['2'])} of "
+             f"part 2. Slots: {len(arms)} for the arms, and {len(single)} of {checks_wanted} for investigate."]
+    return Plan(slots=ours, launch=launch, limit=config["limit_usd"], settings=batch, belongs=belongs, pins=pins,
                 others={slot.key for slot in others}, notes=notes,
                 lost_allowed=batch["lost_slots"] if args.allow_lost is None else args.allow_lost)
 
@@ -140,8 +150,6 @@ def read_command(argv):
         command.add_argument("cases", help="the folder that holds one folder for each case")
         command.add_argument("out", help="the output folder")
         slots.add_options(command)
-        command.add_argument("--allow-lost", type=int, metavar="N",
-                             help="the maintainer's decision to go on with up to N lost slots in an arm")
         if name == "investigate":
             command.add_argument("--keys", help="the keys folder. No session sees its path")
     command = commands.add_parser("hash", help="print the list of hashes for a folder")

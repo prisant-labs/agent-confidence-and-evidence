@@ -19,37 +19,48 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slots  # noqa: E402
-from judge import read_stream  # noqa: E402
-from run_case import (CONFIG, REPO, Refused, carry_out, claim_slot, find_claude, host_version,  # noqa: E402
-                      load_freeze, new_record, read_source, session_env, sha256)
+from run_case import (CONFIG, REPO, Refused, carry_out, find_claude, hash_files, host_version,  # noqa: E402
+                      load_freeze, new_record, read_source, session_env)
 from slots import OUTSIDE, SESSION, Plan, Slot  # noqa: E402
 
 OWN_FILES = slots.own_hashes("run_starts.py", "slots.py")
-ARM = "starts"
 LISTS = ("trust", "other")
+# Each list counts as an arm.
+ARMS = {name: f"starts-{name}" for name in LISTS}
 
 
 # --- the requests ------------------------------------------------------------
 
-def read_requests(folder, names):
+def read_requests(folder, hashes):
     """Return the note and the requests of each writer. An error names the writer, and never the text."""
     writers = {}
-    for name in names:
+    for name, wanted in hashes.items():
         try:
-            note = (folder / name / "note.md").read_bytes()
-            asked = json.loads((folder / name / "requests.json").read_bytes())
+            files = {file: (folder / name / file).read_bytes() for file in ("note.md", "requests.json")}
+            note, asked = files["note.md"], json.loads(files["requests.json"])
             by_id = {request["id"]: request for request in asked["requests"]}
             sound = asked["format"] == "requests-1" and len(by_id) == len(asked["requests"]) and note.strip()
+            sound = sound and hash_files(files) == wanted
             for ident, request in by_id.items():
                 # The host would take a text that begins like this for a command or an option.
                 sound = (sound and type(ident) is int and request["list"] in LISTS
-                         and request["text"].strip() and request["text"].strip()[0] not in "/-")
+                         and isinstance(request["about"], str) and request["text"].strip() and request["text"].strip()[0] not in "/-")
         except (AttributeError, KeyError, OSError, TypeError, ValueError):
             sound = False
         if not sound:
             raise Refused(f"the requests of {name} are missing or not usable")
         writers[name] = note, by_id
     return writers
+
+
+def what_is_missing(writers, settings):
+    """Name the writers whose requests do not fill every family of both lists, or say how many writers are missing."""
+    wanted = Counter({(name, about): n for name, abouts in settings["requests"].items() for about, n in abouts.items()})
+    short = [name for name, (_, requests) in writers.items()
+             if Counter((request["list"], request["about"]) for request in requests.values()) != wanted]
+    if short:
+        return f"the families of requests are not complete for {', '.join(short)}"
+    return len(writers) != settings["writers"] and f"{len(writers)} of {settings['writers']} writers"
 
 
 # --- the plugin --------------------------------------------------------------
@@ -85,7 +96,7 @@ def copy_plugin(settings, folder, freeze):
 
 # --- one request -------------------------------------------------------------
 
-def run_request(writer, request, note, out, frozen, inputs_hash, claude):
+def run_request(slot, request, note, out, frozen, accepted, claude):
     """Run one request in a clean session, and return its record. It is made as run_case makes one."""
     freeze = load_freeze(frozen)
     config_bytes = read_source(CONFIG, freeze)
@@ -104,34 +115,27 @@ def run_request(writer, request, note, out, frozen, inputs_hash, claude):
                "steps": [{"skill": None, "prompt": request["text"]}]}
         run = {"config": config, "arm": arm, "claude": claude, "session": str(uuid.uuid4()),
                "env": session_env(config["isolation"]), "work": work, "kit": kit,
+               "folders": [str(work), str(kit)], "inputs": ("note.md",),
                "outputs": out / "outputs", "index": out / "index"}
         version = host_version(claude)
         if version != freeze["host_version"]:
             raise Refused(f"the host is {version}, not {freeze['host_version']}")
         settings = {"model": config["model"], "limit_usd": starts["limit_usd"],
                     "timeout_seconds": starts["timeout_seconds"]}
-        record = new_record(run, config_bytes, version, writer, ARM, request["id"], settings, freeze)
-        record.update(list=request["list"], inputs_sha256=inputs_hash, plugin_name=name,
+        record = new_record(run, config_bytes, version, *slot.key, settings, freeze)
+        record.update(inputs_sha256=accepted["inputs_sha256"], plugin_name=name,
                       other_skills=config["isolation"]["builtin_skills"] + skills)
-        for folder in (run["outputs"], run["index"]):
-            folder.mkdir(parents=True, exist_ok=True)
-        record["attempt"] = claim_slot(run["index"], record["slot"], record["id"], repeat=True)
-        return carry_out(run, record)
+        return carry_out(run, record, accepted, repeat=True)
 
 
 # --- what a session started --------------------------------------------------
 
 def skills_started(record, index):
-    """Return the skills that the session called through the Skill tool, without the plugin's name."""
-    names = set()
-    for path in slots.step_files(record, index):
-        for event in read_stream(path.read_bytes())[0]:
-            message = event.get("message") if event.get("type") == "assistant" else None
-            for block in message.get("content") or [] if isinstance(message, dict) else []:
-                if isinstance(block, dict) and (block.get("type"), block.get("name")) == ("tool_use", "Skill"):
-                    given = block.get("input")
-                    names.add(str(given.get("skill")) if isinstance(given, dict) else "None")
-    return {name.removeprefix(f"{record['plugin_name']}:") for name in names}
+    """Return the skills that the session called through the Skill tool, without the plugin's name.
+
+    The runner saved them once, so the ledger and the count cannot differ. `index` is not needed for that.
+    """
+    return {name.removeprefix(f"{record['plugin_name']}:") for name in record["skills_called"]}
 
 
 def assess_start(record, index, skill):
@@ -147,9 +151,8 @@ def assess_start(record, index, skill):
     causes = {slots.why_void(reason) for reason in reasons}
     unusable = any(cause == SESSION for cause, _ in causes) or (OUTSIDE, "setup") in causes
     whole = record["state"] == "ok" and not reasons
-    # A record without a step was never judged.
-    started = record["steps"] and not unusable and skill in skills_started(record, index)
-    return slots.assess(record, index, reasons, counts=bool(whole or started))
+    started = not unusable and skill in skills_started(record, index)
+    return slots.assess(record, index, reasons, counts=whole or started)
 
 
 def count(work, wanted, skill, others):
@@ -182,7 +185,8 @@ def make_plan(args, claude=None):
     freeze, config = slots.open_freeze(args, OWN_FILES)
     hashes, list_hash = slots.check_hashes(folder, args.hashes) if args.hashes else (slots.hash_list(folder), None)
     writers = read_requests(folder, hashes)
-    wanted = {(name, ARM, ident): request["list"]
+    slots.need_the_whole(args, what_is_missing(writers, config["starts"]))
+    wanted = {(name, ARMS[request["list"]], ident): request["list"]
               for name, (_, requests) in writers.items() for ident, request in requests.items()}
     if not wanted:
         raise Refused("there is no request")
@@ -190,22 +194,26 @@ def make_plan(args, claude=None):
     order = sorted(sorted(wanted), key=lambda _: rng.random())
     claude = claude or (None if args.dry_run else find_claude(args.claude))
 
+    def accepted(writer):
+        """What a record must show. A new one is held against it before its session starts."""
+        values = {"inputs_sha256": hashes[writer], "case_sha256": hash_files({"note.md": writers[writer][0]})}
+        return {**values, "frozen_sha256": freeze["sha256"]} if freeze else values
+
     def launch(slot):
-        if sha256(Path(args.frozen).read_bytes()) != freeze["sha256"]:
-            raise Refused("the freeze file changed")
         note, requests = writers[slot.case]
-        return run_request(slot.case, requests[slot.run], note, out, args.frozen, hashes[slot.case], claude)
+        return run_request(slot, requests[slot.run], note, out, args.frozen, accepted(slot.case), claude)
 
     def belongs(record):
-        return (record["inputs_sha256"] == hashes[record["case"]]
-                and (freeze is None or record["frozen_sha256"] == freeze["sha256"]))
+        return all(record[name] == value for name, value in accepted(record["case"]).items())
 
-    sizes = Counter(wanted.values())
+    sizes, most, starts = Counter(wanted.values()), config["batch"]["lost_slots"], config["starts"]
+    full = {name: starts["writers"] * sum(starts["requests"][name].values()) for name in LISTS}
     plan = Plan(slots=[Slot(1, place, *key) for place, key in enumerate(order)], launch=launch,
-                limit=config["starts"]["limit_usd"], settings=config["batch"], belongs=belongs,
-                assess=lambda record, index: assess_start(record, index, config["starts"]["skill"]),
+                limit=starts["limit_usd"], settings=config["batch"], belongs=belongs,
+                assess=lambda record, index: assess_start(record, index, starts["skill"]),
                 pins={"frozen_sha256": freeze and freeze["sha256"], "hashes_sha256": list_hash},
-                notes=[f"Requests: {sizes['trust']} in the list trust, and {sizes['other']} in the list other."])
+                lost_allowed=most if args.allow_lost is None else args.allow_lost,
+                notes=["Requests: " + ", and ".join(f"{sizes[name]} of {full[name]} in the list {name}" for name in LISTS) + "."])
     return plan, wanted, config
 
 
@@ -226,7 +234,9 @@ def run(argv, claude=None, say=slots.tell):
     plan, wanted, config = make_plan(args, claude)
     if args.what == "run":
         return slots.carry_out(plan, args.out, args, say)
-    work, _ = slots.take_up(plan, Path(args.out).resolve() / "index", args.cap or float("inf"))
+    work, stop = slots.take_up(plan, Path(args.out).resolve() / "index", args.cap or float("inf"))
+    if stop and stop[0] == "look":
+        return slots.say_stop(stop, say)
     others = {path.parent.name for path in (REPO / "skills").glob("*/SKILL.md")} - {config["starts"]["skill"]}
     say(count(work, wanted, config["starts"]["skill"], others))
     return 0

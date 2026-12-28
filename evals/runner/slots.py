@@ -16,21 +16,21 @@ import time
 import traceback
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from judge import last_result, read_stream  # noqa: E402
-from run_case import (CONFIG, REPO, Refused, load_freeze, read_source, sha256, still_held,  # noqa: E402
-                      tree_hash)
+from run_case import (CONFIG, REPO, Refused, load_freeze, read_cost, read_source, sha256,  # noqa: E402
+                      slot_name, still_held, tree_hash)
 
 HASH_LIST = "hashes.json"
 OUTSIDE, SESSION = "outside", "session"
 
 
 class Unsorted(Refused):
-    """A run that ended in a way that the table of causes does not know."""
+    """A run that these rules cannot sort. A person must look at it."""
 
 
 # --- the table of causes -----------------------------------------------------
@@ -73,10 +73,11 @@ FAILURES = {
 
 def read_facts(record, index):
     """Read from a run's events what the table needs. The last step decides how the run ended."""
-    facts = {"error": None, "result": {}, "waiting": False, "limited": False, "resets": None}
+    facts = {"error": None, "result": {}, "waiting": False, "limited": False, "resets": None, "reported": 0.0}
     for path in step_files(record, index):
         events, broken = read_stream(path.read_bytes())
         facts["error"], facts["result"] = None, last_result(events)
+        facts["reported"] = max(facts["reported"], read_cost(events, None, 0.0)[1])
         last = events[-1] if events and not broken else {}
         facts["waiting"] = (last.get("type"), last.get("subtype")) == ("system", "api_retry")
         for event in events:
@@ -98,14 +99,12 @@ def why_void(reason):
     for pattern, cause, code in VOID_CAUSES:
         if re.match(pattern, reason):
             return cause, code
-    raise Unsorted("a void reason is not in the table of causes")
+    raise Unsorted("it ended in a way that the table of causes does not know")
 
 
 def why_failed(record, facts):
     """Sort a run with the state `failed`."""
     result = facts["result"]
-    if facts["limited"]:
-        return OUTSIDE, "usage-limit"
     if record["error"]:
         # The runner itself writes an error. Only the first form speaks about the session.
         return (SESSION, "failed") if re.match(r"step \d+ did not start", record["error"]) else (OUTSIDE, "runner")
@@ -117,20 +116,17 @@ def why_failed(record, facts):
 
 
 def find_causes(record, facts, reasons):
-    """Return every cause that kept a run out, as pairs of cause and code."""
+    """Return every cause that kept a run out, as pairs of cause and code. How the session ended comes first."""
     causes, state = [why_void(reason) for reason in reasons], record["state"]
-    if (OUTSIDE, "events") in causes:
-        # A cut stream can have lost the read of the rules page, so its absence proves nothing.
+    if {(OUTSIDE, "events"), (OUTSIDE, "setup")} & set(causes):
+        # A session with a wrong setup or a cut stream does not show whether it would have read the rules page.
         causes = [pair for pair in causes if pair != (SESSION, "rules")]
-    if state == "started":
-        causes.append((OUTSIDE, "runner-died"))
-    elif state == "failed":
-        causes.append(why_failed(record, facts))
+    end = {"ok": None, "started": (OUTSIDE, "runner-died")}.get(state, (SESSION, state))
+    if state == "failed":
+        end = why_failed(record, facts)
     elif state == "timeout" and facts["waiting"]:
-        causes.append((OUTSIDE, "retrying"))
-    elif state != "ok":
-        causes.append((SESSION, state))
-    return causes
+        end = OUTSIDE, "retrying"
+    return [end, *causes] if end else causes
 
 
 # --- one attempt, and where its slot stands ----------------------------------
@@ -139,6 +135,7 @@ def find_causes(record, facts, reasons):
 class Attempt:
     """What a record means for the batch."""
     id: str
+    claim: str                    # the name of its file in index/claims
     number: int
     state: str
     counts: bool
@@ -158,38 +155,43 @@ def assess(record, index, reasons=None, counts=None):
     counts = bool(record["output"]) if counts is None else counts
     causes = [] if counts else find_causes(record, facts, record["void_reasons"] if reasons is None else reasons)
     if not counts and not causes:
-        raise Unsorted("a record gives no output and no reason")
+        raise Unsorted("its record gives no output and no reason")
     # The session's cause decides when both kinds appear.
     cause, code = next((pair for pair in causes if pair[0] == SESSION), causes[0] if causes else (None, None))
     codes = {pair[1] for pair in causes}
     stop = ("left-running" if record["left_running"] else "usage-limit" if facts["limited"] or "usage-limit" in codes
             else "sign-in" if "sign-in" in codes else None)
     trouble = any(pair[0] == OUTSIDE for pair in causes)
-    return Attempt(record["id"], record["attempt"], record["state"], counts, trouble, cause, code,
-                   record["cost_usd"], charge(record), record["seconds"], stop, facts["resets"])
+    return Attempt(record["id"], claim_name(record), record["attempt"], record["state"], counts, trouble, cause, code,
+                   record["cost_usd"], charge(record, facts["reported"]), record["seconds"], stop, facts["resets"])
+
+
+def claim_name(record):
+    return f"{record['slot']}.{record['attempt']}"
 
 
 def standing(attempts, most):
     """The repeat rule. Say whether a slot is done, lost or open, from all its attempts."""
     if any(attempt.counts for attempt in attempts):
         return "done"
-    if any(attempt.cause == SESSION for attempt in attempts) or len(attempts) >= most:
+    if any(attempt.cause == SESSION for attempt in attempts):
         return "lost"
-    return "open"
+    # The account says nothing about the slot. Each such attempt also stops the batch, so none goes on without an end.
+    return "lost" if sum(attempt.code not in ("usage-limit", "sign-in") for attempt in attempts) >= most else "open"
 
 
 # --- the cap rule ------------------------------------------------------------
 
-def charge(record):
-    """What a record counts for. An unknown cost counts as the whole limit of the run."""
+def charge(record, reported=0.0):
+    """What a record counts for. An unknown cost counts as the whole limit, or as more if more was reported."""
     if record["cost_usd"] is not None:
         return record["cost_usd"]
-    return max(record["limit_usd"], record["cost_at_least_usd"])
+    return max(record["limit_usd"], record["cost_at_least_usd"], reported)
 
 
-def fits(spent, limit, in_flight, cap):
-    """Say whether one more run fits: the cost so far, the runs in flight at their limit, and the next."""
-    return spent + limit * in_flight + limit <= cap + 1e-9
+def fits(spent, limit, runs, cap):
+    """Say whether this many runs fit under the cap: the cost so far, and each of them at its full limit."""
+    return spent + limit * runs <= cap + 1e-9
 
 
 # --- the plan of a batch -----------------------------------------------------
@@ -215,7 +217,7 @@ class Plan:
     limit: float                  # dollars for one run
     settings: dict                # the block "batch" of arms.json
     pins: dict                    # the hashes that must stay the same over all starts
-    belongs: object               # says whether an old record was made from the same inputs
+    belongs: object               # says whether an old record was made from the same inputs, and the same claim
     assess: object = assess
     others: set = field(default_factory=set)   # keys of slots that another command runs
     lost_allowed: float = math.inf
@@ -229,15 +231,16 @@ STOPS = {
     "cap": (5, "The next run could pass the cap. The same command with a higher --cap goes on."),
     "usage-limit": (6, "The usage limit of the account is reached. {detail} The same command goes on after that."),
     "sign-in": (7, "The host could not sign in, or the account is on hold. Sign in. Then the same command goes on."),
-    "lost": (8, "An arm lost more slots than the protocol allows. The maintainer decides how to go on."),
+    "lost": (8, "More slots were lost than the protocol allows: {detail}. The maintainer decides how to go on. "
+                "Until then, start no other command of the test."),
     "outside": (9, "Runs failed one after another for a cause outside the session: {detail}. "
                    "Look into it. Then the same command goes on."),
     "left-running": (10, "A session may still run and spend. {detail} The same command goes on once it has ended."),
     "changed": (11, "A run was refused before it began: {detail}."),
-    "unsorted": (12, "Run {detail} ended in a way that the table of causes does not know. Its record says how.")}
+    "look": (12, "Someone must look at this first: {detail}. README.md says how to go on.")}
 
 # If several runs in flight ask for a stop, the first of these names is the one to report.
-GRAVEST = ("left-running", "usage-limit", "sign-in")
+GRAVEST = ("left-running", "look", "usage-limit", "sign-in")
 
 
 class Work:
@@ -255,6 +258,17 @@ class Work:
         self.assumed += attempt.charge if attempt.cost is None else 0
         self.done[key] = sorted([*self.done[key], attempt], key=lambda item: item.number)
 
+    def read(self, record, wrong=None):
+        """Turn a record into an attempt. One that cannot be sorted stops the batch, and it keeps its charge."""
+        try:
+            if wrong:
+                raise Unsorted(wrong)
+            return self.plan.assess(record, self.index)
+        except Unsorted as why:
+            reported = read_facts(record, self.index)["reported"]
+            return Attempt(record["id"], claim_name(record), record["attempt"], record["state"], False, True, None,
+                           str(why), record["cost_usd"], charge(record, reported), record["seconds"], "look", None)
+
     def state(self, slot):
         return standing(self.done[slot.key], self.plan.settings["attempts"])
 
@@ -267,7 +281,10 @@ class Work:
         return min(ready, key=lambda slot: (slot.round, len(self.done[slot.key]), slot.place), default=None)
 
     def too_many_lost(self):
-        return any(self.count("lost", arm) > self.plan.lost_allowed for arm in {s.arm for s in self.plan.slots})
+        """Name the arms that lost too many slots. The arms of the other command count too."""
+        lost = Counter(key[1] for key, tries in self.done.items()
+                       if standing(tries, self.plan.settings["attempts"]) == "lost")
+        return sorted(arm for arm, number in lost.items() if number > self.plan.lost_allowed)
 
 
 # --- the loop ----------------------------------------------------------------
@@ -282,17 +299,20 @@ def work_through(work, parallel, asked, say):
         while True:
             if not stop and asked():
                 stop = "asked", ""
-            if not stop and work.too_many_lost():
-                stop = "lost", ""
+            arms = work.too_many_lost()
+            if arms and not stop:
+                stop = "lost", ", ".join(arms)
             # One run goes alone until it is sound, so that a wrong setup or an outage costs one attempt.
-            width = parallel if one_was_sound and not failed_in_a_row else 1
+            # Side by side, one more limit than that of all runs must stay free. Near the cap a run goes alone
+            # too, so that only one can pass its limit there.
+            roomy = fits(work.spent, work.plan.limit, parallel + 1, work.cap)
+            width = parallel if one_was_sound and not failed_in_a_row and roomy else 1
             while not stop and len(flight) < width:
                 slot = work.next(set(flight.values()))
                 if slot is None:
                     break
-                if not fits(work.spent, work.plan.limit, len(flight), work.cap):
-                    # A run in flight may cost less than its limit, so wait for it first.
-                    stop = None if flight else ("cap", "")
+                if not fits(work.spent, work.plan.limit, 1, work.cap):
+                    stop = "cap", ""
                     break
                 flight[pool.submit(work.plan.launch, slot)] = slot
             if not flight:
@@ -300,11 +320,7 @@ def work_through(work, parallel, asked, say):
             for future in wait(flight, timeout=1, return_when=FIRST_COMPLETED).done:
                 slot = flight.pop(future)
                 try:
-                    record = future.result()
-                    attempt = work.plan.assess(record, work.index)
-                except Unsorted:
-                    stop = stop or ("unsorted", record["id"])
-                    continue
+                    attempt = work.read(future.result())
                 except Refused as why:
                     stop = stop or ("changed", str(why))
                     continue
@@ -335,7 +351,9 @@ def graver(old, new):
 
 def stop_detail(attempt):
     if attempt.stop == "left-running":
-        return "End the claude process that this batch started."
+        return f"README.md says how to find the process of run {attempt.id}."
+    if attempt.stop == "look":
+        return f"attempt {attempt.claim}: {attempt.code}"
     if attempt.stop != "usage-limit":
         return ""
     if attempt.resets is None:
@@ -350,7 +368,7 @@ def dollars(attempt):
 
 
 def progress(work, slot, attempt, running):
-    result = "counts" if attempt.counts else f"{attempt.cause} cause: {attempt.code}"
+    result = "counts" if attempt.counts else f"{attempt.cause or 'unknown'} cause: {attempt.code}"
     return (f"{time.strftime('%H:%M:%S')} {slot.arm}, attempt {len(work.done[slot.key])}: {attempt.state}, "
             f"{result}, {dollars(attempt)} | {work.count('done')} of {len(work.plan.slots)} done, "
             f"{work.count('lost')} lost, {running} running | ${work.spent:.2f} of ${work.cap:.2f}")
@@ -379,7 +397,7 @@ def summary(work):
     causes = Counter()
     for arm in sorted({slot.arm for slot in work.plan.slots}):
         tries = [a for slot in work.plan.slots if slot.arm == arm for a in work.done[slot.key]]
-        causes.update(f"{a.cause}: {a.code}" for a in tries if not a.counts)
+        causes.update(f"{a.cause or 'unknown'}: {a.code}" for a in tries if not a.counts)
         known = sum(a.cost for a in tries if a.cost is not None)
         assumed = sum(a.charge for a in tries if a.cost is None)
         slots = sum(slot.arm == arm for slot in work.plan.slots)
@@ -413,36 +431,62 @@ def only_one(index):
 
 
 def keep_pins(index, pins):
-    """Refuse to go on with another freeze file or another list of hashes than the first start had."""
-    path = index / "batch.pins"
-    if path.exists():
-        if json.loads(path.read_text(encoding="utf-8")) != pins:
-            raise Refused("the output folder belongs to another freeze file or another list of hashes")
-        return
-    if any(index.glob("*.json")):
+    """Refuse to go on with another freeze file or another list than an earlier start had.
+
+    Only `investigate` has a list of keys, so its pin joins the others when that command first starts.
+    """
+    path, fresh = index / "batch.pins", index / "batch.pins.new"
+    kept = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    differ = [name for name, value in pins.items() if kept.get(name, value) != value]
+    if differ:
+        raise Refused(f"the output folder belongs to another freeze file or another list: {', '.join(differ)}")
+    if not kept and any(index.glob("*.json")):
         raise Refused("the output folder holds records that no batch made")
-    path.write_text(json.dumps(pins), encoding="utf-8")
+    fresh.write_text(json.dumps({**kept, **pins}), encoding="utf-8")
+    os.replace(fresh, path)
 
 
 def read_records(plan, index):
-    """Return every record of the folder with its key. Refuse a folder that holds anything else."""
-    known, records = {slot.key for slot in plan.slots}, []
+    """Return the records of the folder by the names of their claims. Refuse one that was made from other inputs."""
+    known, records = {slot.key for slot in plan.slots} | plan.others, {}
     for path in sorted(index.glob("*.json")):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-            key = record["case"], record["arm"], record["run"]
-            fine = key in known | plan.others and plan.belongs(record)
+            ours = (record["case"], record["arm"], record["run"]) in known and plan.belongs(record)
+            name = claim_name(record)
         except (KeyError, TypeError, ValueError):
-            fine = False
-        if not fine:
-            raise Refused(f"the record {path.stem} cannot be read, or it was made from other inputs")
-        records.append((key, record))
+            continue    # It is broken. Its claim, or the file itself, then stops the batch in take_up().
+        if not ours:
+            raise Refused(f"the record {path.stem} was made from other inputs")
+        records[name] = record
     return records
+
+
+def read_claims(index):
+    """Return the run that took each attempt, by the name of the claim."""
+    return {path.name: path.read_text(encoding="ascii", errors="replace") for path in (index / "claims").glob("*")
+            if re.fullmatch(r"[0-9a-f]{32}\.\d+", path.name)}
+
+
+def what_differs(record, claimed, folder):
+    """Say what does not fit together in an attempt, or return None. The record lists the files that belong to it."""
+    if claimed != record["id"]:
+        return "its claim is missing, or it names another run"
+    for name, wanted in record["files"].items():
+        path = folder / name
+        if not path.is_file() or sha256(path.read_bytes()) != wanted:
+            return f"{name} is missing or changed"
+    return None
+
+
+def settled(index, claim):
+    """Return the cause that the maintainer gave to an attempt, by an empty file beside its claim."""
+    return next((cause for cause in (SESSION, OUTSIDE) if (index / "claims" / f"{claim}.{cause}").exists()), None)
 
 
 def still_running(record, index):
     """Say whether a session of a dead runner still runs. Another program may hold a file for a moment."""
-    if record["state"] != "started" and not record["left_running"]:
+    if record["state"] not in ("started", "unknown") and not record["left_running"]:
         return False
     for path in step_files(record, index):
         for _ in range(5):
@@ -455,17 +499,41 @@ def still_running(record, index):
 
 
 def take_up(plan, index, cap):
-    """Work out from the records where the batch stands. Return it with a reason not to go on, or None."""
+    """Work out from the folder where the batch stands. Return it with a reason not to go on, or None.
+
+    An attempt has a claim, a record and files. Paid work could be forgotten if one of them is gone, so
+    whatever does not fit together stops the batch until a person has looked at it.
+    """
     work, stop, now = Work(plan, index, cap), None, time.time()
-    for key, record in read_records(plan, index):
-        attempt = plan.assess(record, index)
-        work.add(key, attempt)
+    records, claims = read_records(plan, index), read_claims(index)
+    slot_keys = {slot_name(*key): key for key in work.done}
+    for claim in sorted({*records, *claims}, key=lambda name: int(name.split(".")[1])):
+        slot, number = claim.split(".")
+        if slot not in slot_keys:
+            raise Refused(f"the claim {claim} was made from other inputs")
+        record = records.get(claim)
+        wrong = what_differs(record, claims.get(claim), index.parent) if record else "its record is missing or broken"
+        record = record or {"id": claims[claim], "slot": slot, "attempt": int(number), "state": "unknown",
+                            "cost_usd": None, "cost_at_least_usd": 0.0, "limit_usd": plan.limit, "seconds": None,
+                            "left_running": False}
+        attempt = work.read(record, wrong)
+        if attempt.counts and any(earlier.counts for earlier in work.done[slot_keys[slot]]):
+            attempt = work.read(record, "its slot already has a result")
+        cause = settled(index, claim) if attempt.stop == "look" else None
+        if cause:
+            attempt = replace(attempt, cause=cause, code="settled", stop=None)
+        work.add(slot_keys[slot], attempt)
         if stop and stop[0] == "left-running":
             continue
         if still_running(record, index):
-            stop = "left-running", "A session of an earlier start has not ended."
-        elif attempt.stop == "usage-limit" and (attempt.resets or 0) > now:
-            stop = stop or ("usage-limit", stop_detail(attempt))
+            stop = "left-running", f"The session of run {record['id']} has not ended."
+        elif attempt.stop == "look" or attempt.stop == "usage-limit" and (attempt.resets or 0) > now:
+            stop = graver(stop, (attempt.stop, stop_detail(attempt)))
+    known = {*claims.values(), *(record["id"] for record in records.values())}
+    found = {path.name.split(".")[0] for path in (*index.glob("*.json*"), *(index.parent / "outputs").glob("*"))}
+    strays = sorted(found - known)
+    if strays:
+        stop = graver(stop, ("look", f"{len(strays)} runs left files, but no claim and no record, such as {strays[0]}"))
     return work, stop
 
 
@@ -474,6 +542,10 @@ def add_options(parser):
     parser.add_argument("--hashes", help="the list of hashes, as `run_batch.py hash` prints it")
     parser.add_argument("--cap", type=float, help="dollars that all runs in the output folder may cost together")
     parser.add_argument("--parallel", type=int, default=3, help="how many runs go on at the same time")
+    parser.add_argument("--partial", action="store_true",
+                        help="allow a part of the test, for a trial or for the one replacement of a lost check")
+    parser.add_argument("--allow-lost", type=int, metavar="N",
+                        help="the maintainer's decision to go on with up to N lost slots in an arm")
     parser.add_argument("--dry-run", action="store_true", help="print the counts, and start nothing")
     parser.add_argument("--limit-lifted", action="store_true",
                         help="go on before the reset time that the events gave")
@@ -489,6 +561,12 @@ def check_options(args):
         raise Refused("--cap must be a number above zero")
     if args.parallel < 1:
         raise Refused("--parallel must be at least 1")
+
+
+def need_the_whole(args, missing):
+    """Refuse to start a part of the test, unless the caller asks for one."""
+    if missing and not (args.partial or args.dry_run):
+        raise Refused(f"this is not the whole test: {missing}. --partial allows a part")
 
 
 def open_freeze(args, own_files):
@@ -538,14 +616,14 @@ def carry_out(plan, out, args, say=tell):
     for note in plan.notes:
         say(note)
     if args.dry_run:
-        work, _ = take_up(plan, index, args.cap or math.inf)
+        work, stop = take_up(plan, index, args.cap or math.inf)
         rounds = Counter((slot.round, slot.arm) for slot in plan.slots)
         for (number, arm), slots in sorted(rounds.items()):
             say(f"round {number}, {arm}: {slots} slots")
         order = json.dumps([slot.key for slot in plan.slots])
         say(f"The order has the mark {sha256(order.encode())[:12]}. The same inputs give the same mark.")
         say(summary(work))
-        return 0
+        return say_stop(stop, say) if stop else 0
     index.mkdir(parents=True, exist_ok=True)
     stop_file = index.parent / "stop"
     with only_one(index):
@@ -561,9 +639,13 @@ def carry_out(plan, out, args, say=tell):
             return 0
         if stop[0] == "asked":
             stop_file.unlink(missing_ok=True)
-        code, text = STOPS[stop[0]]
-        say(f"Stopped ({stop[0]}). " + " ".join(text.format(detail=stop[1]).split()))
-        return code
+        return say_stop(stop, say)
+
+
+def say_stop(stop, say):
+    code, text = STOPS[stop[0]]
+    say(f"Stopped ({stop[0]}). " + " ".join(text.format(detail=stop[1]).split()))
+    return code
 
 
 INTERRUPTED = []
