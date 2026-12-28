@@ -1,0 +1,126 @@
+# From the finished runs to the results
+
+These scripts check the cases, hide the arms, start the judging sessions, ask the maintainer and compute the results. [The bars](../bars.md) hold the rules that they follow.
+
+They need Python 3.11 or later and the standard library. The grader also needs a signed-in `codex` command, in the version that `grader.json` names. One check needs a signed-in `claude` command.
+
+| File | What it does |
+|---|---|
+| `check_cases.py` | Compares the cases and keys with [the case brief](../case-brief.md), and writes the two lists of hashes |
+| `run_checks.py` | Starts the checks of the cases and of the statements, and the judge of `investigate` |
+| `make_handoff.py` | Makes the neutral copies, and one folder for each judging session |
+| `run_grades.py` | Starts the grading sessions, checks each answer and retries once |
+| `check_grades.py` | Checks a saved grading again |
+| `draw.py` | Draws the six reader cases and the 15 marks |
+| `ask.py` | Asks the maintainer for the answers of both checks |
+| `score.py` | Computes the results and writes the report |
+| `bars.py` | Holds the bars and the readings, in the order of the page |
+| `rules.py` | Holds the lists and small rules that several scripts share |
+| `sessions.py` | Starts one session, and reads what it did |
+| `grader.json` | Holds the settings of the grader |
+| `prompts/` | Holds the prompts of the three other judging sessions |
+| `selftest_grading.py` | Tests all of it without a model. `selftest_scoring.py` and `made_up.py` belong to it |
+
+## Three folders that must stay apart
+
+| Folder | What it holds | Who may open it |
+|---|---|---|
+| The cases | One folder for each case | The two authors, and the sessions that check them |
+| The keys | The keys, the neutral copies, every judging answer and the maintainer's answers | Nobody by hand, before the results are open |
+| The output of the runs | The records, the outputs, and the tables that lead back to an arm | Nobody by hand, before the results are open |
+
+The keys folder must stand outside this repository. The scripts refuse any other place. No script names a default for it, so no tracked file says where it is.
+
+## The order of use
+
+The maintainer may run every command here. An agent may run the ones that say so, because their screen shows no text and no result. A session that wrote or checked a case never grades.
+
+| Step | Command | An agent may run it | What the screen shows |
+|---|---|---|---|
+| 1. Check the form of the cases | `check_cases.py CASES KEYS --author a`, then `b` | Yes | Counts, case names, claim numbers and broken rules |
+| 2. Have each share checked | `run_checks.py cases a CASES KEYS --frozen FILE` and `run_checks.py cases b CASES KEYS --frozen FILE --cap DOLLARS` | Yes | Case names, claim numbers and rule names |
+| 3. Write the lists of hashes | `check_cases.py CASES KEYS --write-hashes FILE` | Yes | The same as in step 1 |
+| 4. Run the arms, and the checks of `investigate` | See [the runner](../runner/README.md) | Yes | Counts and costs |
+| 5. Make the neutral copies | `make_handoff.py arms CASES KEYS OUT --frozen FILE --hashes FILE` | Yes | Three counts |
+| 6. Grade | `run_grades.py KEYS OUT --frozen FILE` | Yes | Counts and broken rules |
+| 7. Check the statements | `run_checks.py statements CASES KEYS OUT --frozen FILE` | Yes | Counts and packet names |
+| 8. Judge `investigate` | `make_handoff.py investigate CASES KEYS OUT --frozen FILE --hashes FILE`, then `run_checks.py investigate KEYS OUT --frozen FILE` | Yes | Counts and broken rules |
+| 9. The reader step | `draw.py reader KEYS OUT`, then `ask.py reader CASES KEYS OUT` | Only the draw | **Text of six cases**, and no arm |
+| 10. The check of 15 marks | `draw.py marks KEYS OUT`, then `ask.py marks CASES KEYS OUT` | Only the draw | **Text of up to 15 outputs**, and the grader's marks at the end |
+| 11. Only if more than 2 of 15 differ | `ask.py redo CASES KEYS OUT` | No | **Text of the outputs of part 1**, one after another |
+| 12. Compute the results | `score.py KEYS OUT REQUESTS STARTS --frozen FILE --requests-hashes FILE --report FILE` | Yes | One line. The results stand in the report |
+
+- **The author corrects once.** After step 2, the corrections stand in `checks/corrections-a.json` or `corrections-b.json` in the keys folder. Give the author the name of that file, and do not open it.
+- **The scripts read the runs as the batch does.** They refuse while the batch itself would stop, such as for a file that is missing or changed. They also refuse a part of the test.
+- **`score.py` refuses** until steps 7 to 11 are done. It also refuses when an arm lost more than two slots.
+- **Each script goes on after a stop.** Give the same command again.
+
+## The clean start of the grader
+
+A grading session must not see the maintainer's own instructions. No option of Codex skips the global ones. So `--codex-home FOLDER` gives the grading sessions a separate home folder, with its own sign-in. The maintainer makes that folder and signs in. No script does that, and none opens a sign-in file.
+
+The settings in `grader.json` already keep out the skills that do not belong to the host, and the apps that are connected to the account. So a separate folder should be enough.
+
+Before the first grading, one harmless session shows what a session has in view.
+
+| Given | What happens when something is in view that is not ours |
+|---|---|
+| `--codex-home` | The work stops before any grading, and the maintainer decides. `--accept-start` goes on |
+| No separate folder | The work goes on. Each record and the report say what was in view |
+
+After each session, the script reads the events and the host's own log. A grading that called any tool has failed.
+
+## What counts as a try
+
+| What happened | A try? |
+|---|---|
+| A sound answer | It counts, and the grading is done |
+| An answer that breaks a rule, a tool call, no answer, or 15 minutes without an end | Yes. After the second one, the output is lost |
+| The host failed, or the script died before the session came to its end | No. The same command asks again |
+| The script died, and the session still came to its end | The answer is checked and counts |
+
+## Exit codes
+
+| Code | Meaning | What to do |
+|---|---|---|
+| 0 | Nothing is left to do | Go on with the next step |
+| 1 or 2 | Refused, before anything was started | Read the reason |
+| 3 | `check_cases.py` found a fault, a draw cannot be made, or a file named `stop` asked the script to stop | Read the line. After a stop, give the command again |
+| 4 | The script broke. The screen names the kind of error and its place | Report the place |
+| 5 | `--most` or `--cap` is used up | Give the command again, with a new number |
+| 8 | Too much is lost: more than two slots of an arm, a share of the cases, or the check of a packet | The maintainer decides |
+| 9 | Two sessions in a row had trouble outside the work, or ran out of time | Look into it, then give the command again |
+| 10 | A session received something that is not ours | The maintainer decides |
+
+To stop `run_grades.py` or `run_checks.py`, write an empty file named `stop` into the folder that it fills: `grades`, `statements`, `investigate`, `checks/a` or `checks/b` in the keys folder.
+
+## The maintainer's decisions
+
+Each of these options stands for a decision of the maintainer. An agent never adds one by itself.
+
+| Option | The decision |
+|---|---|
+| `--allow-lost N` | Go on with up to N lost slots in an arm |
+| `--accept-start` | Go on although a session saw something that is not ours |
+| `--more-tries N` | Check the statements of a packet once more after two failures |
+| `--cap DOLLARS` | What the check of author b's cases may cost |
+| `--wrong-key a-3:claim:2` | A key proved wrong. The report then also gives the counts without that claim |
+| `--second check` | This was the second run for that skill, so "Repeat" becomes "keep that skill thin" |
+| `--replacement KEYS OUT` | A lost check of `investigate` was run once more, on a new case with its own folders. See below |
+
+**The replacement of a lost check** needs its own cases folder, keys folder and output folder, as [the runner](../runner/README.md) says. Its case stands under the name of the lost one. Do step 8 with these folders, and add `--partial` to `make_handoff.py`. Then give the two folders to `score.py`. A failed check is never replaced. The two checks of a new case need a whole share, so put it among the other cases of its author for them.
+
+## What the scripts cannot guarantee
+
+- **The blinding is partial.** The neutral copy changes only what the table in the protocol names. The form of an output can still tell its arm.
+- **The files are open to anyone on this computer.** The scripts keep text off the screen. They do not lock a folder.
+- **The hosts keep their own logs.** Codex and Claude Code save each judging session in their home folders, with the text of the cases.
+- **A quote proves little.** The script finds a quote in the output. It cannot say whether the quote supports the grader's answer.
+
+## The self-test
+
+```text
+python evals/grading/selftest_grading.py
+```
+
+It takes about half a minute on a quiet computer, and some minutes on a busy one. It calls no model and spends nothing. Its cases are nonsense, and they exist only while it runs. The results of the scoring were worked out by hand first.

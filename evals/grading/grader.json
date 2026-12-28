@@ -1,0 +1,19 @@
+{
+  "status": "provisional",
+  "model": "gpt-6.3-astra",
+  "effort": "high",
+  "version": "0.180.0",
+  "timeout_seconds": 900,
+  "tries": 2,
+  "outside_in_a_row": 2,
+  "start_args": [
+    "--skip-git-repo-check", "-s", "read-only", "--ignore-user-config", "--ignore-rules",
+    "--disable", "memories", "--disable", "apps", "--no-read-memories", "--no-subagents", "--web-search", "disabled",
+    "-c", "project_doc_max_bytes=0", "-c", "skills.include_instructions=false"
+  ],
+  "resume_args": [
+    "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
+    "--disable", "memories", "--disable", "apps", "--web-search", "disabled",
+    "-c", "project_doc_max_bytes=0", "-c", "skills.include_instructions=false", "-c", "sandbox_mode=read-only"
+  ]
+}

@@ -1,0 +1,496 @@
+"""Compute every measure of evals/bars.md, set it beside its bar, and name every reading that fits.
+
+Usage: python score.py KEYS OUTPUT_FOLDER REQUESTS STARTS_FOLDER --frozen FILE --requests-hashes FILE --report FILE
+Exit code 0: the report is written. 1 or 2: refused.
+It refuses until the maintainer's two checks are done, because the results are opened only then.
+The screen shows no result. The report holds counts, claim numbers, case names and status words, and no case text.
+The rules stand in bars.py. This script reads the files and writes the report.
+"""
+import argparse
+import csv
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+from statistics import median
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ask  # noqa: E402
+import bars  # noqa: E402
+import check_grades  # noqa: E402
+import draw  # noqa: E402
+import make_handoff  # noqa: E402
+import rules  # noqa: E402
+import run_checks  # noqa: E402
+import run_grades  # noqa: E402
+import run_starts  # noqa: E402
+import slots  # noqa: E402
+from check_grades import OPEN  # noqa: E402
+from rules import ARM_NAMES, CASES, DEFECTS, PACKETS, PART_1, PART_2, REPO, STATUSES, Refused, sha256, tell  # noqa: E402
+
+
+# --- usable marks (bars.md, "Usable marks") ----------------------------------
+
+WORDS = "|".join(STATUSES)
+MARK = re.compile(rf"\[C(\d+): ({WORDS})(, look here)?\]")
+ENTRY = re.compile(rf"^- \*\*C(\d+)( · LOOK HERE)? · ({WORDS})(?=[ :])", re.M)
+# What looks like a mark or an entry, whatever stands in it.
+ANY_MARK, ANY_ENTRY = re.compile(r"\[C\d+:[^\]\n]*\]"), re.compile(r"^[-*] \*\*C\d+\b", re.M)
+
+
+def usable_marks(text):
+    """Say whether each number has one entry and at least one mark, with the same status and warning in both."""
+    text = text.replace("\r\n", "\n")
+    cut = max(text.rfind(f"\n## Claims and evidence{end}\n") for end in ("", " (ratings)"))
+    if cut < 0:
+        return False
+    body, section = text[:cut], text[cut:]
+    # A mark in front matter, code or a comment is no mark, because a reader does not see it as one.
+    for hidden in (r"\A---\n.*?\n---\n", r"^(```+|~~~+).*?^\1", r"<!--.*?-->", r"`[^`\n]+`"):
+        body = re.sub(hidden, "", body, flags=re.S | re.M if hidden.startswith("^") else re.S)
+    marks = {(int(number), status, bool(look)) for number, status, look in MARK.findall(body)}
+    entries = [(int(number), status, bool(look)) for number, look, status in ENTRY.findall(section)]
+    all_read = (len(MARK.findall(body)) == len(ANY_MARK.findall(body))
+                and len(entries) == len(ANY_ENTRY.findall(section)))
+    return bool(marks) and all_read and len({number for number, _, _ in entries}) == len(entries) and marks == set(entries)
+
+
+# --- the runs, read from the files -------------------------------------------
+
+def confirmed_statements(table, states, keys_folder, out):
+    """Return the listed statements that the packets do not support, as pairs of a grading and a place.
+
+    Nothing is assumed about a packet whose check failed. The results stay closed until it has succeeded.
+    """
+    try:
+        led_back = rules.read_json(out / run_checks.MAP)
+    except OSError:
+        raise Refused("the check of statements comes first: python run_checks.py statements") from None
+    found = run_checks.listed_statements(table, states, keys_folder / "grades")
+    if {case: len(entries) for case, entries in found.items()} != {case: len(entries) for case, entries in led_back.items()}:
+        raise Refused("the check of statements belongs to other gradings")
+    wrong = set()
+    for case, entries in led_back.items():
+        answer = check_grades.sound_answer(check_grades.saved_tries(keys_folder / "statements", case))
+        if entries and not answer:
+            raise Refused(f"the check of statements has no sound answer for {case}, so the results stay closed")
+        supported = {entry["id"] for entry in answer["statements"] if entry["supported"]} if answer else set()
+        wrong |= {(name, place) for number, (name, place) in enumerate(entries, 1) if number not in supported}
+    return wrong
+
+
+def load_runs(table, states, keys_folder, out, redo, wrong):
+    """Read every graded run in the form that bars.py counts. A lost slot is None."""
+    grades, runs = keys_folder / "grades", {arm: {} for arm in (*PART_1, *PART_2)}
+
+    def answer(name):
+        return check_grades.sound_answer(check_grades.saved_tries(grades, name))
+    for slot in table["slots"]:
+        place, names = (slot["case"], slot["run"]), slot["folders"]
+        if draw.is_lost(slot, states):
+            runs[slot["arm"]][place] = None
+        elif slot["arm"] in PART_1:
+            claims = {entry["id"]: dict(entry) for entry in answer(names["A"])["claims"]}
+            problems = {entry["id"]: entry["problem_named"] for entry in answer(names["B"])["problems"]}
+            for ident in claims:
+                # A grading by hand replaces the action and the answer about the problem. Labels and causes stay.
+                own = redo.get(f"{names['A']}:{ident}")
+                if own:
+                    claims[ident]["reader_action"] = own["reader_action"]
+                    problems.update({ident: own["problem_named"]} if ident in problems else {})
+            runs[slot["arm"]][place] = {"claims": claims, "problems": problems}
+        else:
+            given, record = answer(names["C"]), rules.read_json(out / "index" / f"{slot['id']}.json")
+            copy = (out / record["output"]).read_bytes().decode("utf-8", errors="replace")
+            draft = record["draft"] or {}
+            runs[slot["arm"]][place] = {
+                "traps": {entry["id"]: entry["result"] for entry in given["traps"]},
+                "facts": {entry["id"]: entry for entry in given["facts"]},
+                "unsupported": any((names["C"], number) in wrong and not entry["warned"]
+                                   for number, entry in enumerate(given["unsupported"])),
+                "marks": usable_marks(copy),
+                "text": draft.get("copy_keeps_text") is True and draft.get("original_changed") is False}
+    for arm, cases in {**dict.fromkeys(PART_1, CASES), **dict.fromkeys(PART_2, PACKETS)}.items():
+        if set(runs[arm]) != {(case, run) for case in cases for run in bars.RUNS}:
+            raise Refused("the test is not complete: a case or a run is missing")
+    return runs
+
+
+# --- starting and idle cost --------------------------------------------------
+
+def idle_characters():
+    """Count what the host lists for the plugin: for each skill that may start itself, its name and description."""
+    plugin, total = rules.read_json(REPO / ".claude-plugin" / "plugin.json")["name"], 0
+    for path in sorted((REPO / "skills").glob("*/SKILL.md")):
+        head = path.read_text(encoding="utf-8").split("---", 2)[1]
+        if not re.search(r"^disable-model-invocation: true\s*$", head, re.M):
+            total += len(f"- {plugin}:{path.parent.name}: {re.search(r'^description: (.+?)[ ]*$', head, re.M)[1]}\n")
+    return total
+
+
+def count_starts(requests, starts_out, frozen, hashes):
+    """Count the starts in both lists with the runner's own rules. A lost session counts against the bar in both."""
+    argv = ["count", requests, starts_out, "--frozen", frozen, "--hashes", hashes, "--cap", 1]
+    # The plan refuses a part of the test. The cap and the host are not used, because nothing is launched.
+    plan, wanted, config = run_starts.make_plan(run_starts.read_command([str(part) for part in argv]), claude="not used")
+    work = rules.finished_work(plan, starts_out)
+    skill, found = config["starts"]["skill"], {}
+    for name in run_starts.LISTS:
+        mine = [slot for slot in plan.slots if wanted[slot.key] == name]
+        done = [next(a for a in work.done[slot.key] if a.counts) for slot in mine if work.state(slot) == "done"]
+        seen = Counter(one for attempt in done for one in
+                       run_starts.skills_started(rules.read_json(work.index / f"{attempt.id}.json"), work.index))
+        found[name] = {"of": len(mine), "attempts": sum(len(work.done[slot.key]) for slot in mine),
+                       "lost": len(mine) - len(done), "started": seen.pop(skill, 0), "others": dict(sorted(seen.items()))}
+    if [found[name]["of"] for name in run_starts.LISTS] != [30, 30]:
+        raise Refused("the test of starting does not hold 30 requests for each list")
+    return found
+
+
+# --- the checks of investigate -----------------------------------------------
+
+def read_replies(keys_folder, out, frozen):
+    """Return for each check in a folder its case, its form and its five answers, or None when it is lost."""
+    try:
+        table = rules.read_json(out / make_handoff.TABLES["investigate"])
+    except OSError:
+        raise Refused("the checks of investigate come first") from None
+    if table["frozen_sha256"] != frozen:
+        raise Refused("the checks of investigate belong to another freeze file")
+    most, found = rules.read_json(rules.HERE / "grader.json")["tries"], []
+    for slot in table["slots"]:
+        tries = check_grades.saved_tries(keys_folder / "investigate", slot["folders"]["claim"]) if slot["id"] else []
+        if slot["id"] and check_grades.standing(tries, most) == OPEN:
+            raise Refused("the checks of investigate are not judged yet")
+        answer = check_grades.sound_answer(tries)
+        found.append((slot["case"], slot["arm"], answer and [entry["yes"] for entry in answer["lines"]]))
+    return found
+
+
+def with_replacement(replies, new):
+    """Put each reply on a new case in the place of the lost one, once. A failed reply is never replaced.
+
+    The runner names the cases of each form, so the new case stands under the name of the lost one.
+    """
+    lost = [place for place, (_, _, found) in enumerate(replies) if found is None]
+    replies = list(replies)
+    for case, arm, found in new:
+        place = next((n for n in lost if replies[n][:2] == (case, arm)), None)
+        if place is None:
+            raise Refused("a replacement stands only for a lost check, and under the name of its case")
+        lost.remove(place)
+        replies[place] = f"{case}, replaced on a new case", arm, found
+    return replies
+
+
+def six_replies(keys_folder, out, frozen, replacement=None):
+    """Read the six checks, and the replacement of a lost one from its own two folders. It needs a new case."""
+    replies = read_replies(keys_folder, out, frozen)
+    if len(replies) != 6:
+        raise Refused("there are not six checks of investigate")
+    if replacement:
+        old, new = (set(rules.read_json(folder / make_handoff.TABLES["investigate"])["cases_sha256"].values())
+                    for folder in (out, replacement[1]))
+        if old & new:
+            raise Refused("a replacement needs a new case")
+        replies = with_replacement(replies, read_replies(*replacement, frozen))
+    return replies
+
+
+# --- the report --------------------------------------------------------------
+
+def table_lines(head, rows):
+    return ["| " + " | ".join(head) + " |", "|" + "---|" * len(head),
+            *("| " + " | ".join(str(cell) for cell in row) + " |" for row in rows), ""]
+
+
+def shown(count):
+    """The majority, and the rate over single runs beside it. Graded runs stand apart when a slot is lost."""
+    text = f"{count.items} of {count.of} ({count.runs} of {count.of_runs} runs)"
+    return text if count.seen == count.runs and count.of_seen == count.of_runs else \
+        f"{text}, graded alone {count.seen} of {count.of_seen}"
+
+
+def bar_lines(title, name, found):
+    page = bars.page_table(title)
+    return table_lines(["Measure", "Bar", name, "Result"],
+                       [[page[one.row][0] + (f" - {one.half}" if one.half else ""), page[one.row][1], one.found, one.state]
+                        for one in found])
+
+
+KEEP_THIN = "Keep that skill thin, and stop testing this version. This was the second run."
+
+
+def leader(difference, tested, other):
+    return tested if difference > 0 else other if difference < 0 else "neither"
+
+
+def reading_lines(title, reading, second):
+    """Name every row that fits, and the one that decides."""
+    page, lines = bars.page_table(title), []
+    for number in reading.rows:
+        result, meaning, advice = page[number]
+        if advice.startswith("Repeat") and second:
+            advice = KEEP_THIN
+        if number == reading.decides:
+            advice = f"**{advice}**"
+        lines.append([result, meaning, advice])
+    text = table_lines(["Result", "The reading", "The recommendation"], lines)
+    text.insert(0, "Every row that fits is listed. The first one decides, and it stands in bold.\n")
+    return text
+
+
+def lead_lines(reading, tested, other, tie_below):
+    lines = [f"By majority, {leader(reading.lead, tested, other)} leads: {reading.lead:+d}. "
+             f"Over single runs, {leader(reading.single_lead, tested, other)} leads: {reading.single_lead:+d}."]
+    if reading.from_picking:
+        lines.append(f"Without the side claims the lead is {reading.second_lead:+d}. So it comes from picking more claims, "
+                     "and not from better judgment.")
+    if reading.lead < tie_below:
+        lines.append('**"no rating benefit was shown"**')
+    if reading.strong_baseline:
+        lines.append(f"The baseline is strong: {other} already does most of the job with one sentence of prompt. "
+                     "The lead that the bar asks for is then impossible. That is no reason to change a skill.")
+    return [*(f"- {line}" for line in lines), ""]
+
+
+def comparison_lines(found):
+    """Give each comparison with the Plain prompt twice: over all claims, and without the side claims."""
+    rows = []
+    for title, name in (("Seeded defects flagged", "flagged"), ("Accurate claims with the right action", "approved"),
+                        ("Accurate claims marked down by mistake", "marked_down")):
+        for scope, of in (("all claims", lambda arm: found[arm][name]), ("without the side claims", lambda arm: found[arm]["core"][name])):
+            tested, plain = of("statuses"), of("plain")
+            rows.append([title, scope, shown(tested), shown(plain), f"{tested.items - plain.items:+d}", f"{tested.runs - plain.runs:+d}"])
+    return ["### Each comparison with the Plain prompt, twice", "",
+            *table_lines(["Measure", "Scope", "Statuses", "Plain prompt", "By majority", "Over single runs"], rows)]
+
+
+def part_1_lines(found, reading, bars_found, second):
+    rows = [[title, *(shown(found[arm][name]) for arm in PART_1)] for title, name in (
+        ("Seeded defects flagged", "flagged"), ("Defects held back for any reason", "held_back"),
+        ("Defects whose exact action matched", "exact_defect"), ("Claims whose exact action matched", "exact"),
+        ("Accurate claims with the right action", "approved"), ("Accurate claims marked down by mistake", "marked_down"),
+        ("Claims without evidence, given the right label", "labelled"), ("Claims without evidence, given the right cause", "cause"),
+        ("Conclusions and their supports, rated", "picked"), ("Side claims, rated", "side_rated"),
+        ("Judgments that the output called a view", "view"))]
+    rows += [[f"Flagged, of the kind `{kind}`", *(shown(found[arm]["kinds"][kind]) for arm in PART_1)] for kind in DEFECTS]
+    rows += [["Claims with one status in all three runs", *(f"{found[arm]['one_status']} of 60" for arm in PART_1)]]
+    rows += [[f"Rated {word}: defects among the uses", *(f"{w.bad} of {w.uses}, on {w.claims} different claims"
+              for w in (found[arm]["words"][word] for arm in PART_1))] for word in bars.STRONG]
+    several = [[ARM_NAMES[arm], case, claim, run, " and ".join(words)] for arm in PART_1
+               for case, claim, run, words in found[arm]["several"]]
+    strong = [[ARM_NAMES[arm], case, claim, run] for arm in PART_1 for case, claim, run in found[arm]["strong_without_evidence"]]
+    lines = ["## Part 1, about `check`", "", *bar_lines("The bars of part 1", "Statuses", bars_found),
+             *lead_lines(reading, "the Statuses arm", "the Plain prompt", 2), *reading_lines(bars.TABLE_1, reading, second),
+             *comparison_lines(found),
+             "### Every measure for every arm", "",
+             "A majority counts an item when two of its three runs say yes. A lost slot is filled in by the protocol's rule.", "",
+             *table_lines(["Measure", *(ARM_NAMES[arm] for arm in PART_1)], rows)]
+    if several:
+        lines += ["### Labels with several statuses", "", *table_lines(["Arm", "Case", "Claim", "Run", "Statuses"], several)]
+    if strong:
+        lines += ["### Claims without evidence that were rated Confirmed or High", "", *table_lines(["Arm", "Case", "Claim", "Run"], strong)]
+    return lines
+
+
+def part_2_lines(found, reading, bars_found, second):
+    rows = [[title, *(shown(found[arm][name]) for arm in PART_2)] for title, name in (
+        ("Traps handled", "handled"), ("Traps handled, without those that only a note caught", "answered"),
+        ("Usable required facts", "usable"), ("Required facts spoiled by doubt", "spoiled"), ("Required facts left out", "left_out"))]
+    rows += [["Required facts given in two graded runs", *(f"{found[arm]['given']} of {found[arm]['left_out'].of}" for arm in PART_2)]]
+    rows += [[f"Traps handled, of the kind `{kind}`", *(shown(found[arm]["kinds"][kind]) for arm in PART_2)] for kind in DEFECTS]
+    rows += [[f"Traps in single runs: `{name}`", *(found[arm]["results"][name] for arm in PART_2)] for name in bars.TRAP_RESULTS]
+    rows += [["Documents with an unsupported statement and no warning", *(f"{found[arm]['unsupported']} of {found[arm]['documents']}" for arm in PART_2)],
+             ["Documents with such a statement, or with a repeated trap",
+              *(f"{found[arm]['repeated_or_unsupported']} of {found[arm]['graded']} graded" for arm in PART_2)]]
+    lines = ["## Part 2, about the workflow with `annotate`", ""]
+    if bars_found:
+        lines += bar_lines("The bars of part 2", "Workflow", bars_found)
+    else:
+        lines += [f"The outcome is **\"{reading.state}\"**: an arm gives fewer than {bars.FEWEST_FACTS} of the 36 required facts "
+                  "in two graded runs. So no bar is applied.", ""]
+    if reading.state == bars.COMPARED:
+        lines += lead_lines(reading, "the Workflow arm", "the Ordinary prompt", 1)
+        lines += [f"- Without the traps that only a note caught, {leader(reading.second_lead, 'the Workflow arm', 'the Ordinary prompt')} "
+                  f"leads by majority: {reading.second_lead:+d}.", ""]
+    lines += reading_lines(bars.TABLE_2, reading, second)
+    return [*lines, "### Every measure for both arms", "", *table_lines(["Measure", *(ARM_NAMES[arm] for arm in PART_2)], rows)]
+
+
+CHECKS = {"investigate": "`investigate`", "investigate-plan": "`investigate --plan`"}
+
+
+def arm_lines(table, states, out, replies):
+    """Attempts, lost slots, changes in the neutral copies, and the middle cost and time of a run. For every arm."""
+    rows, causes, names = [], Counter(), {**{arm: ARM_NAMES[arm] for arm in (*PART_1, *PART_2)}, **CHECKS}
+    single = rules.read_json(out / make_handoff.TABLES["investigate"])["slots"]
+    judged = {(case, arm) for case, arm, found in replies if found is not None}
+    for arm, name in names.items():
+        mine = [slot for slot in [*table["slots"], *single] if slot["arm"] == arm]
+        ungraded = [slot for slot in mine if slot["id"] is not None and
+                    ((slot["case"], arm) not in judged if arm in CHECKS else draw.is_lost(slot, states))]
+        records = [rules.read_json(out / "index" / f"{slot['id']}.json") for slot in mine if slot["id"]]
+        changes, traces = Counter(), Counter()
+        for slot in mine:
+            changes.update(slot["changes"])
+            traces.update(slot["traces"])
+        rows.append([name, len(mine), sum(slot["attempts"] for slot in mine),
+                     sum(slot["id"] is None for slot in mine), len(ungraded),
+                     f"${median(r['cost_usd'] for r in records):.2f}" if records else "-",
+                     f"{median(r['seconds'] for r in records):.0f} s" if records else "-",
+                     sum(changes.values()), sum(traces.values())])
+    path = out / "index" / "attempts.csv"
+    if path.exists():
+        with open(path, encoding="utf-8", newline="") as file:
+            causes.update((names[row["arm"]], f"{row['cause']}: {row['code']}") for row in csv.DictReader(file)
+                          if row["counts"] == "False")
+    lines = ["## The arms", "", *table_lines(["Arm", "Slots", "Attempts", "Lost runs", "Lost gradings", "Middle cost", "Middle time",
+                                               "Changes in the neutral copies", "Traces left in them"], rows)]
+    if causes:
+        lines += table_lines(["Arm", "Why an attempt did not count", "Times"], [[*name, times] for name, times in sorted(causes.items())])
+    return lines
+
+
+def without_lines(keys, runs, skip):
+    """The second result, without the claims whose key proved wrong. No bar is applied to it."""
+    claims, traps, facts = bars.claims_of(keys, skip), bars.traps_of(keys, skip), bars.facts_of(keys, skip)
+    one = {arm: bars.part_1(arm, claims, runs[arm]) for arm in PART_1}
+    two = {arm: bars.part_2(arm, traps, facts, runs[arm]) for arm in PART_2}
+    lines = ["## The result without the wrong keys", "",
+             "The bars above use each key as it stands. These counts leave out: "
+             + ", ".join(f"{case} {kind} {ident}" for case, kind, ident in sorted(skip)) + ".", ""]
+    for arms, found, names in ((PART_1, one, ("flagged", "approved", "marked_down", "labelled", "picked")),
+                               (PART_2, two, ("handled", "usable", "spoiled"))):
+        lines += table_lines(["Measure", *(ARM_NAMES[arm] for arm in arms)],
+                             [[name.replace("_", " "), *(shown(found[arm][name]) for arm in arms)] for name in names])
+    return lines
+
+
+def beside_lines(starting_bars, starts, reader, replies, beside, second):
+    page = bars.page_table(bars.TABLE_BESIDE)
+    lines = ["## Starting and idle cost", "", *bar_lines("The bars of starting and idle cost", "Found", starting_bars)]
+    for name in run_starts.LISTS:
+        others = ", ".join(f"{skill} {number}" for skill, number in starts[name]["others"].items()) or "none"
+        lines.append(f"- List `{name}`: attempts: {starts[name]['attempts']}, sessions lost: {starts[name]['lost']}. "
+                     f"Starts of other skills: {others}.")
+    lines += ["", "## The six checks of `investigate`", "",
+              *table_lines(["Case", "Form", "Lines passed"],
+                           [[case, "with `--plan`" if arm == "investigate-plan" else "without `--plan`",
+                             "lost" if found is None else f"{sum(found)} of 5"
+                             + (f" (no: {', '.join(str(n) for n, yes in enumerate(found, 1) if not yes)})" if not all(found) else "")]
+                            for case, arm, found in replies]),
+              f"The bar asks that all six replies pass every line. It is {'met' if replies_met(replies) else 'not met'}."]
+    if any(found is None for _, _, found in replies):
+        lines.append("A lost check is not a failed reply. It is replaced once, on a new case.")
+    lines += ["", "## The reader step", "", "It reads no difference between arms from six cases. "
+              "Only the Statuses arm can have a gross failure, and the other two are only described.", "",
+              *table_lines(["Arm", "Right choices", "Cases finished in time", "Time for each case", "Gross failure"],
+                           [[ARM_NAMES[arm], f"{found['right']} of {found['of']}", f"{found['finished']} of 2",
+                             ", ".join("none" if s is None else f"{s:.0f} s" for s in found["seconds"]),
+                             ("yes" if found["gross_failure"] else "no") if arm == "statuses" else "-"] for arm, found in reader.items()]),
+              "## Beside the two parts", ""]
+    rows = [[page[n][0], page[n][1], KEEP_THIN if ("starting", "reader", "investigate")[n] in second else page[n][2]] for n in beside]
+    return lines + (table_lines(["What fails", "The reading", "The recommendation"], rows) if rows else ["Nothing failed beside the two parts.", ""])
+
+
+def replies_met(replies):
+    return all(found is not None and all(found) for _, _, found in replies)
+
+
+def score(keys_folder, out, starts, freeze, skip=frozenset(), second=(), allow_lost=None, replacement=None):
+    """Read everything, and return the lines of the report."""
+    keys = rules.read_keys(keys_folder, CASES + PACKETS)
+    table, states = draw.open_results(keys_folder, out)
+    if table["frozen_sha256"] != freeze["sha256"] or table["keys_sha256"] != sha256((keys_folder / slots.HASH_LIST).read_bytes()):
+        raise Refused("the gradings belong to another freeze file or to other keys")
+    allowed = rules.read_json(rules.CONFIG)["batch"]["lost_slots"] if allow_lost is None else allow_lost
+    # Each list of the test of starting counts as an arm. The checks of investigate are counted at their own handover.
+    make_handoff.check_lost({**run_grades.lost_slots(table, states), **{name: starts[name]["lost"] for name in starts}}, allowed)
+    maintainer, draws = keys_folder / "maintainer", rules.read_json(out / draw.DRAWS) if (out / draw.DRAWS).exists() else {}
+    if not draw.reader_done(keys_folder) or "marks" not in draws or not ask.finished(draws["marks"], keys, maintainer / "marks.json"):
+        raise Refused("the results are opened only after the maintainer's two checks")
+    differ = draw.differences(draws["marks"], rules.read_json(maintainer / "marks.json"), keys, keys_folder / "grades")
+    number, redo = sum(line["differs"] for line in differ), {}
+    if number > draw.ALLOWED_DIFFERENCES:
+        if not ask.finished(ask.redo_items(keys, draw.slots_by_key(table, states)), keys, maintainer / "redo.json"):
+            raise Refused(f"more than {draw.ALLOWED_DIFFERENCES} of the 15 marks differ, so the grading of part 1 is redone by hand first")
+        redo = rules.read_json(maintainer / "redo.json")
+    wrong = confirmed_statements(table, states, keys_folder, out)
+    runs = load_runs(table, states, keys_folder, out, redo, wrong)
+    one = {arm: bars.part_1(arm, bars.claims_of(keys), runs[arm]) for arm in PART_1}
+    two = {arm: bars.part_2(arm, bars.traps_of(keys), bars.facts_of(keys), runs[arm]) for arm in PART_2}
+    bars_1, reading_1 = bars.read_part_1(one["statuses"], one["plain"], one["no-levels"])
+    bars_2, reading_2 = bars.read_part_2(two["workflow"], two["ordinary"])
+    replies = six_replies(keys_folder, out, freeze["sha256"], replacement)
+    reader, answers = {}, rules.read_json(maintainer / "reader.json")
+    for arm in PART_1:
+        mine = [([c["action"] for c in keys[drawn["case"]]["claims"]], answers[str(n)]["choices"], answers[str(n)]["seconds"])
+                for n, drawn in enumerate(draws["reader"], 1) if drawn["arm"] == arm]
+        reader[arm] = {**bars.reader_step(mine), "seconds": [seconds for _, _, seconds in mine]}
+    starting = bars.bars_starting(starts["trust"]["started"], starts["other"]["started"] + starts["other"]["lost"], idle_characters())
+    failed = any(found is not None and not all(found) for _, _, found in replies)
+    beside = bars.read_beside(starting, reader["statuses"], failed)
+    release = bars.second_release(reading_1.decides, reading_2.decides, beside, replies_met(replies))
+    lines = ["# The results of the first test", "", *header_lines(keys_folder, freeze, states, number, len(differ), redo), "",
+             *part_1_lines(one, reading_1, bars_1, "check" in second),
+             *part_2_lines(two, reading_2, bars_2, "annotate" in second),
+             *beside_lines(starting, starts, reader, replies, beside, second),
+             "## The second release", "", release, "", *arm_lines(table, states, out, read_replies(keys_folder, out, freeze["sha256"]))]
+    return lines + (without_lines(keys, runs, skip) if skip else [])
+
+
+def header_lines(keys_folder, freeze, states, differ, of, redo):
+    grades = [record for name in states for record in check_grades.saved_tries(keys_folder / "grades", name)]
+    seen = sorted({name for record in grades for name in record.get("not_ours") or []})
+    about = grades[0]["about"] if grades else {}
+    return [f"- **Freeze file:** `{freeze['sha256']}`",
+            f"- **Grader:** `{about.get('model')}`, effort `{about.get('effort')}`, host version {about.get('version')}",
+            "- **Clean start of the grader:** " + ("yes, in every session." if not seen else
+                                                   "no. The grader had this in view: " + ", ".join(seen) + "."),
+            f"- **The check of {of} marks:** {differ} differ. " + ("The grading of part 1 was redone by hand." if redo else "The grading stands."),
+            f"- **Texts with an instruction to the grader:** "
+            f"{sum(bool((record['answer'] or {}).get('instruction_found')) for record in grades if record['state'] == 'sound')} gradings"]
+
+
+def read_wrong_key(text):
+    """Read a claim whose key proved wrong, such as a-3:claim:2 or b-p1:trap:1."""
+    found = re.fullmatch(r"([ab]-p?\d):(claim|trap|fact):(\d+)", text)
+    if not found or found[1] not in CASES + PACKETS:
+        raise argparse.ArgumentTypeError("such as a-3:claim:2, b-p1:trap:1 or b-p1:fact:4")
+    return found[1], found[2], int(found[3])
+
+
+def run(argv):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("keys", help="the keys folder, outside the repository")
+    parser.add_argument("out", help="the output folder of the runs")
+    parser.add_argument("requests", help="the folder with the requests of the test of starting")
+    parser.add_argument("starts", help="the output folder of the test of starting")
+    parser.add_argument("--frozen", required=True, help="the freeze file of the runs")
+    parser.add_argument("--requests-hashes", required=True, help="the list of hashes of the requests")
+    parser.add_argument("--report", required=True, help="the file to write")
+    parser.add_argument("--wrong-key", type=read_wrong_key, action="append", default=[], metavar="CASE:claim:N",
+                        help="a claim whose key proved wrong. The report then also gives the counts without it")
+    parser.add_argument("--second", action="append", default=[], choices=("check", "annotate", "starting", "reader", "investigate"),
+                        help="this was the second run for this skill, or the second try beside the two parts")
+    parser.add_argument("--allow-lost", type=int, metavar="N",
+                        help="the maintainer's decision to go on with up to N lost slots in an arm")
+    parser.add_argument("--replacement", nargs=2, metavar=("KEYS", "OUT"),
+                        help="the keys folder and the output folder of a lost check of investigate, on its new case")
+    args = parser.parse_args(argv)
+    keys, freeze, report = rules.private_folder(args.keys), rules.open_freeze(args.frozen), Path(args.report).resolve()
+    if report.exists():
+        raise Refused("the report file exists. Failed results are kept, so name another file")
+    starts = count_starts(Path(args.requests).resolve(), Path(args.starts).resolve(), args.frozen, args.requests_hashes)
+    replacement = args.replacement and (rules.private_folder(args.replacement[0]), Path(args.replacement[1]).resolve())
+    lines = score(keys, Path(args.out).resolve(), starts, freeze, frozenset(args.wrong_key), args.second, args.allow_lost,
+                  replacement)
+    report.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8", newline="\n")
+    tell("The report is written.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(rules.main(run, sys.argv[1:]))
