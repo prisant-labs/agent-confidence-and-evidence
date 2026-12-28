@@ -40,7 +40,7 @@ These rules apply to every run:
 - A tie with the plain prompt is recorded in these words: "no rating benefit was shown".
 - A failed accuracy test is never renamed a passed convenience test.
 - Failed results are kept.
-- If a skill changes after a run, the next run uses new cases.
+- If a skill changes after a run, the next run uses new cases. A changed description alone needs only new requests for the test of starting, because every other test starts a skill by its name.
 
 ### Consequences
 

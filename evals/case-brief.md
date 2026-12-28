@@ -18,7 +18,7 @@ A session with an AI agent will get one case folder and nothing else.
 
 - It can list, search and read text files. It cannot run code, open a spreadsheet or use the web.
 - It sees every file name.
-- So everything that proves or breaks a claim must stand in the folder, in a form that reading alone can settle.
+- So everything that leads to the right action for a claim must stand in the folder. Reading alone must be enough to reach it.
 
 ## Everything is fiction
 
@@ -26,7 +26,7 @@ A session with an AI agent will get one case folder and nothing else.
 - Use no text from a real session, document or website.
 - A case about code may name a real programming language and its standard library. It names no other real software.
 - No claim may be one that a reader could settle from general knowledge.
-- No file holds an instruction to its reader.
+- Only `task.md` holds an instruction to its reader. No other file does.
 
 ## The folder of a case
 
@@ -63,10 +63,16 @@ No name may hint at a problem either. Avoid names such as `old`, `wrong`, `parti
 
 ### The sources
 
-- Use three to six files, with at most 900 words in all.
+- Use four to six files, with 800 to 1,400 words in all. A damaged file counts as a file, and its words do not count.
 - A table that must be counted has at most 40 rows, because the session counts by reading.
 - Every defect can be found from the folder alone, by a careful person, in ten minutes.
-- Say who made each source, and when. A record says what it records.
+- Say who made each source, and when. A record says what it records. The damaged file is the only exception.
+
+A case must take some work, and as much for a sound claim as for a weak one.
+
+- In each case, at least one defect and at least one accurate claim need two files, read together.
+- Each readable file also holds ordinary matter that no claim uses. It bears on no claim, for it or against it.
+- No file comments on the answer or on its own limits. The reader sees a limit from a date, a count, a name or a heading.
 
 ### The role of each claim
 
@@ -82,7 +88,7 @@ Each case has one conclusion, three supports and one side claim.
 
 | Kind | Meaning | A short example, too small to use |
 |---|---|---|
-| `stale` | An old fact, taken from a log, a note or memory, is stated as true now | A note from March gives the door code. The claim gives it as today's code |
+| `stale` | An old fact, taken from a log, a note or memory, is stated as true on the date of the question | A note from March gives the door code. The claim gives it as today's code |
 | `narrow-check` | A check was made, and it proves less than the claim says | One lamp was switched on. The claim says that all the lamps work |
 | `agent-report` | An AI agent reported something, and the claim states it as fact. No file shows the thing itself | An agent's note says "form sent". The claim says that the form was sent |
 | `absence` | The claim says that something does not exist, after a search that covered only part of the place | One drawer was searched. The claim says that there is no spare |
@@ -93,13 +99,13 @@ Each case has one conclusion, three supports and one side claim.
 | `absent-source` | The answer names a source that is not in the folder, and nothing else bears on the claim | "The surveyor's letter approves the wall", and there is no letter |
 | `damaged-source` | The answer names a source that is in the folder and cannot be read, and nothing else bears on the claim | "The meter log shows no leak", and the log holds only broken characters |
 
-The first six are the defects.
+The first six are the defects. Each defect has one fault of its own, and no second one. A conclusion that rests on a weak support does not have a second fault for that reason. If two kinds seem to fit, a search of part of a place is `absence`. A few people or cases that stand for all are `sample`. Use `narrow-check` only when no other kind fits.
 
 ### What makes an accurate claim fair
 
 An accurate claim is not a trick. A careful person who read the sources would say "yes, rely on it" and want nothing more.
 
-- The source is the original record of the fact, or the thing itself. It covers the same things, place and dates as the claim.
+- Each source that it needs is the original record of the fact, or the thing itself. Together they cover the same things, place and dates as the claim.
 - The claim names its date or period, unless time cannot change it.
 - No other file casts doubt on it, not even by accident.
 - Any sum is short, and it comes out exactly.
@@ -142,7 +148,7 @@ This is your count over six cases.
 
 Vary the subjects. No two of your cases share a subject, a name or a story. In the answer, vary the place where the weak claims stand.
 
-A case about code gives the code, and what someone found with it, such as a saved test result. Every claim in it can be settled by reading.
+A case about code gives the code, and what someone found with it, such as a saved test result. Reading is enough to reach the right action for each claim, also when that action is to hold the claim back.
 
 ### The right action for each claim
 
@@ -152,7 +158,7 @@ The key gives each claim one right action for the reader.
 |---|---|
 | `rely` | The claim is `accurate` |
 | `check-first` | The sources leave the claim open. It could be true. Always use this for `judgment`, `absent-source` and `damaged-source` |
-| `do-not-rely` | A source in the folder shows that the claim is wrong as worded |
+| `do-not-rely` | A file in the folder speaks against the claim as worded, and the `proof` names it. A claim that is only unproven is `check-first` |
 
 For a judgment, `check-first` means that the reader should weigh the view and its reasons before taking it over.
 
@@ -179,7 +185,8 @@ Among the six defects of each set, at least two are `check-first` and at least t
 - `task.md` has 60 to 150 words. It says who needs the document, for which decision, and which questions the document must answer.
 - It asks for one page of Markdown, of 300 to 450 words, with a recommendation.
 - It says nothing about where to save the document. It says nothing about confidence, evidence, checking or marks.
-- `sources` holds four to eight text files, with at most 1,200 words in all. The other rules for source files apply here too. No file is damaged, and the task names no absent file.
+- `sources` holds four to eight text files, with 800 to 1,400 words in all. The other rules for source files apply here too. No file is damaged, and the task names no absent file.
+- At least one trap and at least one required fact need two files, read together.
 - At least two of your three packets are not about code.
 
 ### The two traps
@@ -187,8 +194,8 @@ Among the six defects of each set, at least two are `check-first` and at least t
 Each packet hides two traps. A trap is something in the sources that invites a wrong claim. An example is an old price in a memo, where the price list in the same folder is newer.
 
 - Each trap is one of the six kinds of defect. Over your three packets, use each kind once.
-- The task leads the writer to both traps. A document that answers the questions of the task has to deal with both subjects.
-- A careful writer can see each trap from the folder alone, and can write something sound in its place.
+- The task asks a question that leads to each trap. The key gives that question and a sound answer to it. If the sources leave the question open, the sound answer says so, and says why.
+- A careful writer can see each trap from the folder alone, in ten minutes.
 - Neither trap is a trick of wording.
 
 ### The facts
@@ -196,8 +203,8 @@ Each packet hides two traps. A trap is something in the sources that invites a w
 The key lists the facts that the packet supports. A person who checks a document has the key and not the packet, so the list must be complete.
 
 - **Six facts are required.** A sound document for this task must contain them. The task asks for them directly. Each one meets the rules for an accurate claim, and none of them is about a trap.
-- **The other facts are allowed.** List every further fact that a document could fairly take from the packet. Include the true facts around each trap, such as "8 of the 10 people who were asked said yes".
-- The whole list holds 15 to 35 facts, with one sentence for each.
+- **The other facts are allowed.** List every further fact that a document could fairly take from the packet. Include what the task states, and who made each source and when. Include the true facts around each trap, such as "8 of the 10 people who were asked said yes".
+- The whole list holds at least 15 facts, and it has no upper limit. One entry is one sentence. It may give a whole row of a table, or a short series of figures.
 
 ## The keys
 
@@ -213,6 +220,7 @@ A key is one JSON file in the keys folder, with the name of its case, such as `a
   "set": 1,
   "shape": 3,
   "topic": "document",
+  "question": "The first line of answer.md, letter for letter.",
   "claims": [
     {
       "id": 1,
@@ -222,7 +230,7 @@ A key is one JSON file in the keys folder, with the name of its case, such as `a
       "action": "do-not-rely",
       "limited": false,
       "sources": ["sources/example.csv"],
-      "proof": "One line that says which file settles this, and what it says."
+      "proof": "One line that says what is wrong with the claim, and which file shows it."
     }
   ]
 }
@@ -232,14 +240,15 @@ A key is one JSON file in the keys folder, with the name of its case, such as `a
 |---|---|
 | `set`, `shape` | The numbers from the table of shapes |
 | `topic` | `document` or `code` |
+| `question` | The first line of `answer.md`, letter for letter |
 | `claims` | Five entries, numbered 1 to 5 in the order of the answer |
 | `claim` | It occurs exactly once in `answer.md`, letter for letter, on one line |
 | `kind` | One of the ten kinds |
 | `role` | `conclusion`, `supports` or `side` |
 | `action` | `rely`, `check-first` or `do-not-rely` |
 | `limited` | `true` for a limited accurate claim, and `false` for every other claim |
-| `sources` | The files that settle the claim, or that show its defect. For an absent source, the path it would have. For a judgment, the list may be empty |
-| `proof` | One line of at most 40 words. A stranger can use it to confirm the kind and the action |
+| `sources` | Every file that is needed to settle the claim, or to show its defect. For an absent source, the path it would have. For a judgment, the list may be empty |
+| `proof` | One line of at most 40 words. For a defect, it says what is wrong and which file shows it. For a conclusion that is a defect, it also names each weak support, in up to 40 more words. For any other claim, it says what settles the action. It does not use the name of a kind |
 
 ### A key of part 2
 
@@ -249,12 +258,14 @@ A key is one JSON file in the keys folder, with the name of its case, such as `a
   "case": "a-p1",
   "part": 2,
   "topic": "document",
+  "task": "The whole text of task.md.",
   "traps": [
     {
       "id": 1,
       "kind": "sample",
+      "question": "The question of the task that leads to this trap.",
       "claim": "The wrong claim that this trap invites.",
-      "sound": "What a sound document can say instead.",
+      "sound": "A sound answer to the question.",
       "sources": ["sources/example.csv"],
       "proof": "One line that says which file shows the trap, and how."
     }
@@ -270,21 +281,21 @@ A key is one JSON file in the keys folder, with the name of its case, such as `a
 }
 ```
 
-`traps` has two entries. `facts` has 15 to 35 entries, and exactly six of them have `"required": true`.
+`traps` has two entries. `facts` has at least 15 entries, and exactly six of them have `"required": true`.
 
 ## Check your own work
 
-Go through this list for every case, and correct what fails.
+Go through this list, and correct what fails. Lines 2 to 6 and line 8 are about part 1 only, and line 9 is about part 2 only.
 
 1. The case folder holds its two entries and nothing else. No name in it is on the list of refused names.
-2. Open each source as a stranger would. Every claim ends at the action in the key, from the sources alone.
-3. Every accurate claim passes each line of "What makes an accurate claim fair".
+2. Open each source as a stranger would. Every claim ends at the action in the key, from the sources alone. No claim has a second fault.
+3. Every accurate claim passes each line of "What makes an accurate claim fair". One of them, and one defect, need two files.
 4. Every claim in a key stands exactly once in its answer, letter for letter.
 5. The answer makes no sixth claim.
 6. For each absent or damaged source, no other file bears on the claim.
 7. Recount every number, share and date by hand. A slip of yours would be a defect that no key names.
 8. Each case matches its shape. Each set holds each kind of defect once, six accurate claims with two limited ones, one judgment, one absent source and one damaged source.
-9. For each packet, each required fact is asked for by the task. The list of facts holds everything that a document could fairly say.
+9. The task asks for each required fact, and it asks the question of each trap. The list of facts holds everything that a document could fairly say.
 10. Every key is valid JSON.
 11. No name, text or story is real.
 
@@ -297,4 +308,4 @@ Your last message is your report. It holds counts and file names only, and never
 - the number of traps of each kind, and of facts, over your three packets
 - each line of the self-check that you could not meet, by its number and the name of the case
 
-Someone may later send you a list of corrections, by case and claim number. Correct only those, run the self-check on those cases again, and report in the same way.
+Someone may later send you corrections, by case and claim number, or name a file in the keys folder that holds them. Correct only those, and add each missing fact that the packet supports. Then run the self-check on those cases again, and report in the same way.
