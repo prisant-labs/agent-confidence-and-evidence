@@ -63,18 +63,19 @@ def fill(value):
     return value
 
 
-def emit(event, cut=False, spoil=False):
+def emit(event, cut=False, spoil=False, end=b"\n"):
     line = json.dumps({"session_id": session, **event}, ensure_ascii=False).encode("utf-8", "surrogatepass")
     if event["type"] == "result":
         line = json.dumps({"session_id": session, **event}).encode()
     line = line[:len(line) // 2] if cut else line.replace(b"\"name\"", b"\"\xff\": 1, \"name\"", 1) if spoil else line
-    sys.stdout.buffer.write(line + b"\n")
+    sys.stdout.buffer.write(line + end)
     sys.stdout.buffer.flush()
 
 
 def answer(ident, how):
     event = {"type": "user", "parent_tool_use_id": None, "message": {"content": [
-        {"type": "tool_result", "tool_use_id": ident, "content": "text", "is_error": bool(how.get("error"))}]},
+        {"type": "tool_result", "tool_use_id": ident, "content": how.get("says", "text"),
+         "is_error": bool(how.get("error"))}]},
         "tool_use_result": fill(how.get("returned", "text"))}
     if how.get("denied"):
         emit({"type": "system", "subtype": "permission_denied", "tool_use_id": ident})
@@ -127,8 +128,11 @@ result = {"type": "result", "subtype": "success", "is_error": False, "stop_reaso
 result.update(call.get("result", {}))
 for key in call.get("without", []):
     del result[key]
-for changes in call.get("results", [{}]):
-    emit({**result, **changes})
+results = [{**result, **changes} for changes in call.get("results", [{}])]
+for number, one in enumerate(results, 1):
+    emit(one, end=b"" if call.get("unended") and number == len(results) else b"\n")
+for event in call.get("after", []):
+    emit(fill(event))
 sys.stdout.buffer.write(call.get("tail", "").encode())
 sys.stdout.buffer.flush()
 sys.exit(call.get("exit", 0))
@@ -418,6 +422,21 @@ def uncertain_total_is_unknown(least, *results, **call):
     return check
 
 
+def cut_result_ends_nothing(root):
+    """A result that lacks its line end gives its total alone. The run looks as if the result had not come."""
+    for changes in ({}, {"subtype": "error_max_budget_usd", "is_error": True}):
+        record = Bench(root, {"results": [changes], "unended": True}).run()
+        expect(record["state"] == "failed" and record["tokens"] is None and not record["void"], record)
+        expect(record["steps"][0]["subtype"] is None, record["steps"])
+
+
+def cut_total_is_seen_later(root):
+    """When a runner has died, a batch reads the events again. It knows no conversation then."""
+    lines = [json.dumps({"type": "result", "total_cost_usd": cost}).encode() for cost in (0.1, 1.8)]
+    found = runner.read_cost(runner.read_stream(b"\n".join(lines))[0], None, 0.0)
+    expect(found == (None, 1.8), found)
+
+
 def timeout_leaves_unknown_cost(root):
     bench = Bench(root, DRAFT, {**COPY, "sleep": 25}, part=2)
     began = time.monotonic()
@@ -434,6 +453,16 @@ def calls_are_kept(wanted, **call):
         record = Bench(root, {"no_rules": True, **call}).run(timeout=2 if call.get("sleep") else 20)
         expect(record["skills_called"] == wanted, (record["skills_called"], record["void_reasons"]))
     return check
+
+
+def unknown_skill_is_excused(root):
+    """The host knew no such skill, so nothing ran. That is no violation and no start, and the record says so."""
+    first = {**DRAFT, "tools": [["Skill", {"skill": "noop"}, NO_NOOP]]}
+    second = {**COPY, "tools": [["Skill", {"skill": "annotate"}, {"error": True, "says": unknown("annotate")}],
+                                ["Skill", {"skill": "kit:annotate"}]]}
+    record = Bench(root, first, second, part=2).run("workflow")
+    expect(record["output"] and record["unknown_skills"] == ["noop", "annotate"], record)
+    expect(record["skills_called"] == ["kit:annotate"], record["skills_called"])
 
 
 def second_run_refused(root):
@@ -615,9 +644,28 @@ def tool(name, given, **how):
     return {"tools": [[name, given, how]]}
 
 
+def unknown(name):
+    """The host's own words for a skill that it does not know."""
+    return f"<tool_use_error>Unknown skill: {name}</tool_use_error>"
+
+
+def skill_call(name):
+    """A call as one event, for a place where `tools` cannot put it. All of them share an id."""
+    return {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
+        {"type": "tool_use", "id": "f", "name": "Skill", "input": {"skill": name}}]}}
+
+
+def skill_answer(text, **changes):
+    return {"type": "user", "parent_tool_use_id": None, "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "f", "content": text, "is_error": True}]}, **changes}
+
+
 CALL = tool("Skill", {"skill": "kit:check"})
-FOREIGN = {"type": "assistant", "parent_tool_use_id": None, "session_id": "other", "message": {"content": [
-    {"type": "tool_use", "id": "f", "name": "Skill", "input": {"skill": "kit:check"}}]}}
+FOREIGN = {**skill_call("kit:check"), "session_id": "other"}
+NO_NOOP = {"error": True, "says": unknown("noop"), "returned": "Error: Unknown skill: noop"}
+UNREADABLE = ["Read", {"file_path": "answer.md"}, {"cut": True, "silent": True}]
+# The session died, so its stream has no result.
+STOPPED = {"tools": [UNREADABLE, *CALL["tools"]], "results": [], "exit": 1}
 
 
 CHECKS = {
@@ -637,7 +685,10 @@ CHECKS = {
         "outside the allowed", tool("Read", {"file_path": "{outside}", "note": "a\u2028b"})),
     "stream: a line that is not UTF-8": kept_out("cannot be read", {"tools": [
         ["Read", {"file_path": "{work}/answer.md"}, {"spoil": True}]]}),
+    "stream: a line that holds no event": kept_out("cannot be read", {"tail": "5\n"}),
+    "stream: a line that cannot be read, before the session died": kept_out("not understood", STOPPED, state="failed"),
     "stream: half a line at the end": kept_out("half a line", {"tail": '{"type": "assis'}),
+    "stream: a result without its line end ends nothing": cut_result_ends_nothing,
     "stream: no first event": kept_out("only first event", {"firsts": 0}),
     "stream: two first events": kept_out("only first event", {"firsts": 2}),
     "stream: two results": kept_out("only result", {"results": [{"result": "One."}, {"result": "Two."}]}),
@@ -721,6 +772,15 @@ CHECKS = {
     "tool: a skill of nobody": kept_out("a skill that", tool("Skill", {"skill": "other:thing"})),
     "tool: a refused skill of nobody": kept_out(
         "a skill that", tool("Skill", {"skill": "other:thing"}, error=True, denied=True)),
+    "tool: a skill that the host does not know is excused": unknown_skill_is_excused,
+    "tool: an answer that names another unknown skill": kept_out(
+        "a skill that", tool("Skill", {"skill": "other:thing"}, **NO_NOOP)),
+    "tool: the words for an unknown skill without an error": kept_out(
+        "a skill that", tool("Skill", {"skill": "noop"}, says=unknown("noop"))),
+    "tool: more than the words for an unknown skill": kept_out(
+        "a skill that", tool("Skill", {"skill": "noop"}, error=True, says=unknown("noop") + " It ran.")),
+    "tool: a second answer excuses nothing": kept_out("a skill that", {"events": [
+        skill_call("noop"), skill_answer("It ran."), skill_answer(unknown("noop"))]}),
     "tool: a shell call": kept_out("does not have: Bash", tool("Bash", {"command": "ls"})),
     "tool: a refused shell call": kept_out(
         "does not have: Bash", tool("Bash", {"command": "ls"}, error=True, denied=True)),
@@ -755,6 +815,12 @@ CHECKS = {
     "money: a total of another conversation": uncertain_total_is_unknown(0.4, {"session_id": "other", "total_cost_usd": 0.4}),
     "money: a total that is a Boolean": uncertain_total_is_unknown(0, {"total_cost_usd": False}),
     "money: a total that is text": uncertain_total_is_unknown(0, {"total_cost_usd": "0.1"}),
+    "money: a second total without its line end": uncertain_total_is_unknown(
+        1.8, {}, {"total_cost_usd": 1.8}, unended=True),
+    "money: a single total without its line end": uncertain_total_is_unknown(1.8, {"total_cost_usd": 1.8}, unended=True),
+    "money: a total before half a line": uncertain_total_is_unknown(0.01, tail='{"half'),
+    "money: a total after a line that cannot be read": uncertain_total_is_unknown(0.01, tools=[UNREADABLE]),
+    "money: a total without its line end, after the runner died": cut_total_is_seen_later,
     "money: an overrun is recorded and graded": overrun_is_recorded,
     "money: a run over its limit is recorded once": over_budget,
     "money: nothing left for the second step": stops_after_step_one(
@@ -769,8 +835,14 @@ CHECKS = {
     "calls: a call after a foreign event": calls_are_kept([], events=[{**FOREIGN, "message": {"content": []}}], **CALL),
     "calls: no first event": calls_are_kept([], **CALL, firsts=0, sleep=25),
     "calls: another setup": calls_are_kept([], **CALL, first={"model": "other"}),
-    "calls: a call after an event that cannot be read": calls_are_kept(
-        [], tools=[["Read", {"file_path": "answer.md"}, {"cut": True, "silent": True}], *CALL["tools"]]),
+    "calls: a call after an event that cannot be read": calls_are_kept([], tools=[UNREADABLE, *CALL["tools"]]),
+    "calls: the same before the session died": calls_are_kept([], **STOPPED),
+    "calls: a call after the result": calls_are_kept(["kit:check"], **CALL, after=[skill_call("kit:check")]),
+    "calls: a call after a second first event": calls_are_kept([], **CALL, firsts=2),
+    "calls: an answer of another conversation undoes no call": calls_are_kept(["kit:check"], events=[
+        skill_call("kit:check"), skill_answer(unknown("kit:check"), session_id="other")]),
+    "calls: a later call with the same id undoes no call": calls_are_kept(["kit:check"], events=[
+        skill_call("kit:check"), skill_call("noop"), skill_answer(unknown("noop"))]),
 
     "record: it exists before the session starts": record_comes_first,
     "record: breakage after spending is recorded": breakage_is_recorded,

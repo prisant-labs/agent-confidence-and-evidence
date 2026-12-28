@@ -23,24 +23,35 @@ class Unclear(Exception):
 
 # --- the stream --------------------------------------------------------------
 
+# What a line without its end holds stands under this key. No line of JSON can have it, because it is no text.
+CUT = 0
+
+
+def _read_line(line):
+    """Return the event in a line, or None when it cannot be read."""
+    try:
+        event = json.loads(line.decode("utf-8"))
+    except ValueError:
+        return None
+    return event if isinstance(event, dict) else None
+
+
 def read_stream(raw):
     """Return the events, and what is wrong with the lines that hold them.
 
-    A line that cannot be read leaves an empty event in its place.
+    A line that cannot be read leaves an empty event in its place. A last line without its end is kept
+    under CUT, where only read_cost() looks. So it can show a total, and it cannot end a session.
     """
     lines = raw.split(b"\n")
     rest = lines.pop()
     events, broken = [], []
     for number, line in enumerate(lines, 1):
-        try:
-            event = json.loads(line.decode("utf-8"))
-        except ValueError:
-            event = None
-        if not isinstance(event, dict):
-            event = {}
+        event = _read_line(line)
+        if event is None:
             broken.append(f"line {number} of the events cannot be read")
-        events.append(event)
+        events.append(event or {})
     if rest:
+        events.append({CUT: _read_line(rest) or {}})
         broken.append("the events end in half a line")
     return events, broken
 
@@ -133,6 +144,10 @@ def _setup_faults(init, want):
 
 # --- the calls ---------------------------------------------------------------
 
+def _is_first(event):
+    return (event.get("type"), event.get("subtype")) == ("system", "init")
+
+
 def _collect(event, want, calls, answers, denied):
     """Sort one event into the calls, the answers and the refusals. Return its faults."""
     if event["type"] != "result" and (event["type"], event.get("subtype")) not in KNOWN_EVENTS:
@@ -159,6 +174,8 @@ def _collect(event, want, calls, answers, denied):
                 faults.append("an answer that belongs to no open call")
             answers[ident] = {
                 "error": bool(block.get("is_error")), "returned": event.get("tool_use_result"),
+                # The words can excuse a call, so they must come from an answer without a fault.
+                "text": None if faults else block.get("content"),
                 "not_run": any(meta["id"] == ident and meta.get("non_execution_kind")
                                for meta in event.get("tool_result_meta") or [])}
         elif block["type"] not in TEXT_BLOCKS:
@@ -177,6 +194,11 @@ def _returned_paths(value):
             yield from item if isinstance(item, list) else [item]
         else:
             yield from _returned_paths(item)
+
+
+def _is_unknown(skill, answer):
+    """Say whether the host knew no such skill, so that nothing ran. Only its own exact words prove that."""
+    return answer["error"] and answer["text"] == f"<tool_use_error>Unknown skill: {skill}</tool_use_error>"
 
 
 def _check_call(name, given, returned, folders, want):
@@ -202,7 +224,7 @@ def _check_call(name, given, returned, folders, want):
 def _completion_faults(events, calls, answers, want):
     """Name what a finished stream lacks."""
     faults = []
-    firsts = [n for n, e in enumerate(events) if (e.get("type"), e.get("subtype")) == ("system", "init")]
+    firsts = [n for n, e in enumerate(events) if _is_first(e)]
     results = [n for n, e in enumerate(events) if e.get("type") == "result"]
     if firsts != [0]:
         faults.append("the stream does not begin with its only first event")
@@ -220,27 +242,31 @@ def review(events, broken, want, finished):
 
     `want` holds what this step expects. `finished` is False for a session that was stopped or
     that failed, and its stream may then be incomplete. Return the reasons that keep the run out
-    of grading, the names of the refused calls, and the skills called.
+    of grading, the names of the refused calls, the skills called, and the skills that the host did not know.
 
-    A call of a skill is certain when everything up to it is in order, from the first event on. What
-    breaks later cannot undo it.
+    A call of a skill is certain when everything up to it is in order, from the first event on. A result
+    ends that, and so does a second first event. What breaks later cannot undo a call. Only the host's
+    answer that it knows no such skill can.
     """
     folders = Folders(want["work"], want["kit"])
-    reasons, refused, skills, was_read = [], [], [], set()
+    reasons, refused, skills, unknown, was_read = [], [], [], [], set()
     calls, answers, denied = {}, {}, set()
-    in_order = bool(events) and (events[0].get("type"), events[0].get("subtype")) == ("system", "init")
-    for event in events:
+    # A stopped session often ends in half a line, so that alone gives no reason here. `broken` names it.
+    events = [event for event in events if CUT not in event]
+    in_order = bool(events) and _is_first(events[0])
+    for place, event in enumerate(events):
         known = len(calls)
         try:
             faults = _collect(event, want, calls, answers, denied)
         except MISSHAPEN:
             faults = [f"an event that is not understood: {event.get('type')}/{event.get('subtype')}"]
         reasons += faults
-        in_order = in_order and not faults
-        skills += [str(given.get("skill")) for name, given in list(calls.values())[known:]
+        ended = event.get("type") == "result" or place > 0 and _is_first(event)
+        in_order = in_order and not faults and not ended
+        skills += [(ident, str(given.get("skill"))) for ident, (name, given) in list(calls.items())[known:]
                    if in_order and name == "Skill" and isinstance(given, dict)]
     for ident, (name, given) in calls.items():
-        answer = answers.get(ident, {"error": False, "returned": None, "not_run": False})
+        answer = answers.get(ident, {"error": False, "returned": None, "text": None, "not_run": False})
         if name not in want["tools"]:
             reasons.append(f"a tool that the arm does not have: {name}")
             continue
@@ -251,6 +277,9 @@ def review(events, broken, want, finished):
             if name != "Skill":
                 continue
         try:
+            if name == "Skill" and _is_unknown(given["skill"], answer):
+                unknown.append((ident, str(given["skill"])))
+                continue
             paths = _check_call(name, given, answer["returned"], folders, want)
             # A search can list a file without reading it.
             was_read |= paths if name == "Read" and not answer["error"] else set()
@@ -262,4 +291,5 @@ def review(events, broken, want, finished):
         reasons += broken + _completion_faults(events, calls, answers, want)
         if want["kit"] and real(want["rules_page"]) not in was_read:
             reasons.append("the rules page was not read")
-    return {"reasons": list(dict.fromkeys(reasons)), "refused": refused, "skills": skills}
+    return {"reasons": list(dict.fromkeys(reasons)), "refused": refused,
+            "skills": [call[1] for call in skills if call not in unknown], "unknown": [name for _, name in unknown]}

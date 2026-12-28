@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from judge import last_result, read_stream, review  # noqa: E402
+from judge import CUT, last_result, read_stream, review  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -313,12 +313,14 @@ def total_cost(result, before):
 def read_cost(events, session, before):
     """Return the total so far, or None when it is not certain, and the least that was spent.
 
-    A total is certain when every result belongs to this conversation and gives the same plain number.
+    A total is certain when every line could be read, and every result belongs to this conversation and
+    gives the same plain number. What was lost could be a higher total.
     """
-    results = [event for event in events if event.get("type") == "result"]
+    results = [event for event in (event.get(CUT, event) for event in events) if event.get("type") == "result"]
     totals = {total_cost(result, before) for result in results}
     least = max([before, *(totals - {None})])
-    certain = totals == {least} and all(result.get("session_id") == session for result in results)
+    whole = all("type" in event for event in events)
+    certain = whole and totals == {least} and all(result.get("session_id") == session for result in results)
     return (least if certain else None), least
 
 
@@ -433,7 +435,7 @@ def run_step(run, record, step, number, deadline, spent):
         seen = review(events, broken, expected_setup(run, record, kit), finished=state == "ok")
     except Exception as error:
         why = f"the judge broke: {type(error).__name__}: {error}"[:500]
-        seen = {"reasons": [why], "refused": [], "skills": []}
+        seen = {"reasons": [why], "refused": [], "skills": [], "unknown": []}
     reasons = seen["reasons"]
     if state == "ok" and cost is None:
         reasons.append("the result gives no usable cost")
@@ -449,8 +451,9 @@ def run_step(run, record, step, number, deadline, spent):
     record.update(state=state, void=record["void"] or bool(reasons),
                   void_reasons=record["void_reasons"] + reasons,
                   refused_calls=record["refused_calls"] + seen["refused"],
-                  skills_called=record["skills_called"] + seen["skills"], cost_usd=cost,
-                  cost_at_least_usd=least, tokens=count_tokens(result))
+                  skills_called=record["skills_called"] + seen["skills"],
+                  unknown_skills=record["unknown_skills"] + seen["unknown"],
+                  cost_usd=cost, cost_at_least_usd=least, tokens=count_tokens(result))
     return result
 
 
@@ -555,7 +558,8 @@ def new_record(run, config_bytes, version, case, arm_name, number, settings, fre
         "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "seconds": None,
         **settings, "effort": run["config"]["effort"],
         "cost_usd": None, "cost_at_least_usd": 0.0, "over_limit_usd": None, "tokens": None,
-        "steps": [], "refused_calls": [], "skills_called": [], "draft": None, "names_found": [], "files": {},
+        "steps": [], "refused_calls": [], "skills_called": [], "unknown_skills": [],
+        "draft": None, "names_found": [], "files": {},
         # A process of this run has the session in its command line, and it works in the first folder.
         "session": run["session"], "folders": run["folders"], "left_running": False, "host_version": version,
         "config_sha256": sha256(config_bytes), "runner_sha256": RUNNER_FILES,
