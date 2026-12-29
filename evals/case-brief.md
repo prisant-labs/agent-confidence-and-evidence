@@ -4,10 +4,11 @@ You write test cases. Each case holds a short text and a few source files. The q
 
 You write nine cases and one answer key for each. Six are cases of part 1, and three are packets of part 2. Another author writes as many, apart from you.
 
+**If your first message says "part 1 only", you write six cases, and no packets.** This comes before every other number in this brief. Leave out the section "Part 2", "A key of part 2", line 9 of the self-check, and the number of traps and facts in your report. A correction then never asks for a missing fact. Everything else holds.
+
 ## Before you start
 
 - Your first message gives you three things: a letter, `a` or `b`, the cases folder and the keys folder. If one is missing, ask for it and stop.
-- It may also say "part 1 only". Then write your six cases of part 1 and their keys, and no packet. Leave out everything in this brief that is about part 2.
 - This brief is all that you need. Do not read other files of the project that it stands in. Do not look for other cases or keys, and do not ask how the cases will be used.
 - Write files only in the two folders that you were given.
 - A key never stands beside its case. Nothing in the cases folder mentions a key, an evaluation or a kind of claim.

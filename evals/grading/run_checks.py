@@ -372,13 +372,15 @@ def run(argv):
             command.add_argument("--claude", help="path of the claude program")
     args = parser.parse_args(argv)
     keys = rules.private_folder(args.keys)
-    rules.open_freeze(args.frozen)
+    freeze = rules.open_freeze(args.frozen)
     if args.what == "cases":
         # The other model checks each share: Codex for author a, and Claude Code for author b.
         if (args.author == "b") != (args.cap is not None):
             raise Refused("the check of author b needs --cap, and the check of author a takes none")
         host = run_grades.find_host(args) if args.author == "a" else \
             sessions.Claude(args.cap, [args.claude] if args.claude else None)
+        if args.author == "b" and host.version != freeze["host_version"]:
+            raise Refused(f"the host is {host.version}, not {freeze['host_version']}")
         return check_cases(host, args.author, Path(args.cases).resolve(), keys, args)
     host, out = run_grades.find_host(args), Path(args.out).resolve()
     if args.what == "statements":

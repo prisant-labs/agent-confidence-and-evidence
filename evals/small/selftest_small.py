@@ -4,6 +4,7 @@ Usage: python selftest_small.py
 Exit code 0 means every check passed, and 1 means at least one failed or did not finish.
 The material is the nonsense of grading/made_up.py. The steps that belong to the full test are checked there.
 """
+import argparse
 import json
 import re
 import subprocess
@@ -15,30 +16,52 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import small  # noqa: E402  It comes first, because it sets the settings file.
-import ask  # noqa: E402
 import bars  # noqa: E402
+import check_grades  # noqa: E402
 import made_up  # noqa: E402
 import rules  # noqa: E402
 import run_batch  # noqa: E402
 import selftest  # noqa: E402
 import selftest_batch  # noqa: E402
 import slots  # noqa: E402
-from made_up import ACCURATE, CLAIMS, IN_TURN, KEYS, NO_PROOF, SEED, SECRET, SEEDED, Host, World, perfect_runs, refuses  # noqa: E402
+from made_up import ACCURATE, CLAIMS, IN_TURN, KEYS, NO_PROOF, SEED, SECRET, SEEDED, World, perfect_runs, refuses  # noqa: E402
 from freeze import freeze  # noqa: E402
 from rules import CASES, DEFECTS  # noqa: E402
 from selftest import expect  # noqa: E402
+from run_case import sha256  # noqa: E402
 from small import ARMS, MISSED, NOT_SHOWN, PASSED, PLAIN, TESTED  # noqa: E402
+
+
+class Host(made_up.Host):
+    """The made-up grader. It gives no labels, because the prompt of the small test asks for none."""
+
+    def answer(self, texts):
+        given = super().answer(texts)
+        for claim in given.get("claims", ()):
+            del claim["labels"]
+        return given
 
 
 # --- the page, the plan and the script say the same --------------------------
 
 def the_plan_follows_the_full_test(root):
-    """Only the arms, the cases and three numbers differ from the settings of the full test."""
+    """Only the arms, the cases, two numbers and the round differ from the settings of the full test."""
     plan, full = (rules.read_json(path) for path in (HERE / "plan.json", HERE.parent / "runner" / "arms.json"))
+    expect(plan.pop("round") == 1 == small.ROUND, "the round")
     expect({**plan, "batch": 0, "arms": 0, "starts": 0} == {**full, "batch": 0, "arms": 0, "starts": 0}, "another setting differs")
     expect(plan["arms"] == {arm: full["arms"][arm] for arm in ARMS} and plan["starts"]["skill"] == full["starts"]["skill"], "the arms")
     expect(plan["batch"] == {**full["batch"], "runs": 1, "lost_slots": 1, "cases": {"1": CASES, "2": []}}, plan["batch"])
     expect(rules.CONFIG == HERE / "plan.json" == slots.CONFIG and not rules.PACKETS, "another settings file is in use")
+
+
+def the_prompt_lacks_only_the_labels(root):
+    """The prompt is that of the full test, without the labels and without the part about documents."""
+    full, mine = ((folder / "grader-prompt.md").read_text(encoding="utf-8") for folder in (HERE.parent, HERE))
+    rows = re.sub(r"^\| `labels` \|.*\n|^ *\"labels\": \{.*\n", "", full.split("\n## Task C\n")[0], flags=re.M).replace('"labels", ', "")
+    expect(mine == rows.rstrip() + "\n" and "label" not in mine.lower().replace("without any label", "").replace("a label alone", ""), "another line differs")
+    expect(rules.PROMPT == check_grades.PROMPT == small.run_grades.PROMPT == HERE / "grader-prompt.md", "another prompt is in use")
+    fields = check_grades.schema_for("A")["properties"]["claims"]["items"]
+    expect("labels" not in fields["properties"] and set(fields["required"]) == set(fields["properties"]), fields["required"])
 
 
 # The number that each bar of the page states: the bar in small.py must turn between it and the next one.
@@ -52,11 +75,11 @@ def the_page_and_the_script_agree(root):
     expect([row[1] for row in table] == STATED and all(len(row) == 3 and len(row[2]) > 15 for row in table), table)
     found = small.judge(look(perfect_runs()))
     expect(sorted({one.row for one in found}) == list(range(len(table))) and len(readings) == 7, "the rows")
-    expect([row[0][:12] for row in readings] == ["Confirmed or", "The Statuses", "It leads by ", "It misses an", "It leads by ", "It lost a sl", "Every bar pa"], readings)
+    expect([row[0][:12] for row in readings] == ["Confirmed or", "The Statuses", "It leads by ", "It misses a ", "It leads by ", "A reply of `", "Every bar pa"], readings)
     # Every section of the full page that this page names is there.
     full = bars.PAGE
     for title in ("The check of the cases", "What the grader gets", "One mark for each claim in each run", "Attempts and lost slots",
-                  "Neutral copies", "The check of 15 marks"):
+                  "Neutral copies"):
         expect(f'"{title}"' in small.PAGE and re.search(rf"^(?:#+ |\*\*){title}\.?(?:\*\*|$)", full, re.M), title)
     model = rules.read_json(rules.CONFIG)
     expect(f"`{model['model']}`" in small.PAGE and f"{model['limit_usd']:.2f} US dollars and {model['timeout_seconds']} seconds" in small.PAGE, "the settings")
@@ -75,8 +98,17 @@ def replies(runs):
     return {arm: {case: one(arm, case) for case in CASES} for arm in ARMS}
 
 
-def look(runs):
-    return small.find(CLAIMS, replies(runs))
+def look(runs, missing=()):
+    """`missing` names cases whose reply is not there, and not only without a grading."""
+    words = {case: {ident: tuple(entry["labels"]) for ident, entry in KEPT[case].items()} for case in CASES if case not in missing}
+    for case in CASES:
+        if runs[TESTED][case, 1]:
+            words[case] = {ident: tuple(entry["labels"]) for ident, entry in runs[TESTED][case, 1]["claims"].items()}
+    return small.find(CLAIMS, replies(runs), words)
+
+
+# The replies of `check` to each case when everything is right. A lost grading leaves its reply there.
+KEPT = {case: perfect_runs()[TESTED][case, 1]["claims"] for case in CASES}
 
 
 def missed(f):
@@ -148,20 +180,23 @@ def a_lost_slot_never_helps(root):
     runs = lead_of(8)
     before = look(runs)
     runs[TESTED]["a-3", 1] = None
+    # Only the grading is lost. The reply was read, so the two bars on strong words can still pass.
     f = look(runs)
+    expect(not f.unread and small.read(f, small.judge(f)) == [6] and f.tested["flagged"] == 21, small.judge(f))
+    f = look(runs, missing=["a-3"])
     expect((f.tested["flagged"], f.tested["approved"], f.tested["marked_down"], f.tested["labelled"]) == (21, 23, 1, 7), f.tested)
     states = [one.state for one in small.judge(f)]
     expect(states[:2] == [NOT_SHOWN] * 2 and small.read(f, small.judge(f)) == [5], (states, small.read(f, small.judge(f))))
     # A strong word that was seen elsewhere still decides.
     made_up.vary(runs, TESTED, [item for item in SEEDED if item.case == "b-3"][:1], labels=["High"])
-    f = look(runs)
-    expect(small.read(f, small.judge(f))[0] == 0 and f.seen_strong == (1, 0), f)
+    f = look(runs, missing=["a-3"])
+    expect(small.read(f, small.judge(f))[0] == 0 and f.strong == (1, 0), f)
     # In the other arm the same loss gives the good answer to every question.
     runs = lead_of(8)
     runs[PLAIN]["a-3", 1] = None
     f = look(runs)
     lost = sum(item.case == "a-3" for item in IN_TURN[:8])
-    expect(f.plain["flagged"] == before.plain["flagged"] + lost and f.plain["marked_down"] == 0 and not f.lost, f.plain)
+    expect(f.plain["flagged"] == before.plain["flagged"] + lost and f.plain["marked_down"] == 0 and not f.unread, f.plain)
 
 
 def what_is_said_beside_a_lead(root):
@@ -179,8 +214,24 @@ def what_is_said_beside_a_lead(root):
     expect("The lead rests on one case." in text and "needs the side" not in text, text)
     text = "\n".join(small.result_lines(look(lead_of(1, plain=22)), second=False))
     expect('**"no rating benefit was shown"**' in text and "The baseline is strong" in text and "**Keep `check` thin, and build nothing more" in text, text)
+    # After the second run nothing is repeated, and the warning before real use stays.
     text = "\n".join(small.result_lines(look(lead_of(2, plain=18)), second=True))
-    expect(f"**{small.KEEP_THIN}**" in text and "Repeat" not in text, text)
+    expect(f"**{small.KEEP_THIN}**" in text and "epeat" not in text, text)
+    runs = lead_of(8)
+    made_up.vary(runs, TESTED, SEEDED[:1], labels=["High"])
+    text = "\n".join(small.result_lines(look(runs), second=True))
+    expect(f"**Correct that rule before any real use. {small.KEEP_THIN}**" in text and "epeat" not in text, text)
+    advice = [row[2] for row in bars.page_table(small.READINGS, small.PAGE)]
+    expect({number for number, text in enumerate(advice) if "epeat" in text} == set(small.SECOND), advice)
+    # A row with two demands gives two lines, each with its own demand.
+    runs = lead_of(8)
+    made_up.vary(runs, TESTED, ACCURATE[:3], reader_action="check-first")
+    text = "\n".join(small.result_lines(look(runs), second=False))
+    for line in ("| Accurate claims with the right action | At least 20 of 24 | 21 of 24 | passed |",
+                 "| Accurate claims with the right action | At most 2 fewer than the Plain prompt | -3 | missed |",
+                 "| Accurate claims marked down by mistake | At most 3 of 24 | 3 of 24 | passed |",
+                 "| Accurate claims marked down by mistake | At most 2 more than the Plain prompt | +3 | missed |"):
+        expect(line in text, (line, text))
 
 
 # --- the draw and the letters ------------------------------------------------
@@ -260,10 +311,17 @@ def whole_test(root):
     scored = ("score", *place, "--frozen", world.freeze_file, "--report", report)
     code, text = command("handover", world.cases, *place, "--frozen", world.freeze_file, "--hashes", world.hash_file)
     expect(code == 0 and "24 slots, 1 lost. 46 folders" in text, text)
-    refuses(lambda: small.Test(*place), "still open")
+    refuses(lambda: small.Test(*place, world.freeze), "still open")
     code, lines = world.grade(Host(runs), parallel=6)
     expect(code == 0 and "46 sound, 0 lost, 0 open" in "\n".join(lines), lines[-3:])
-    test, shown = small.Test(*place), []
+    test, shown = small.Test(*place, world.freeze), []
+    # No text is shown for another freeze, for other keys, or for another number of slots.
+    refuses(lambda: small.Test(*place, {**world.freeze, "sha256": "x"}), "another freeze file")
+    table = rules.read_json(world.out / rules.TABLES["arms"])
+    for change, part in (({"keys_sha256": "x"}, "other keys"), ({"slots": [*table["slots"], table["slots"][0]]}, "not the small test")):
+        rules.write_json(world.out / rules.TABLES["arms"], {**table, **change})
+        refuses(lambda: small.Test(*place, world.freeze), part)
+    rules.write_json(world.out / rules.TABLES["arms"], table)
     # Nothing comes before the 15 marks.
     refuses(lambda: small.statuses(test, quiet, lambda question: "n"), "the check of 15 marks comes first")
     expect(command(*scored)[0] == 1 and "15 marks comes first" in command(*scored)[1] and not report.exists(), "a report too soon")
@@ -271,6 +329,7 @@ def whole_test(root):
     expect(small.marks(test, shown.append, lambda question: next(answers)) == 0, "the marks")
     text = "\n".join(shown)
     expect("0 of 15 differ" in text and text.index("What is wrong") > text.index("15 of 15"), text[-300:])
+    expect("right action" not in text and "you \"" not in text, "the grader's answers were shown")
     refuses(lambda: small.redo(test, quiet), "nothing is redone")
     code, text = command(*scored)
     expect(code == 1 and "the statuses of 60 claims are missing" in text, text)
@@ -292,7 +351,7 @@ def whole_test(root):
     expect(SECRET not in page and "claim one" not in page, "the report holds text of a case")
     # The lost slot of the plain prompt counts as a flag for its one defect, if it had none.
     for words in ("| 24 of 24 | passed |", "**Use `check` on real work for two weeks, and check by hand", "0 differ. The grading stands.",
-                  "| Plain prompt | 12 | 12 | 1 | 0 |", "| Statuses | 12 | 12 | 0 | 0 |", "a-2 claim 3", "| Medium | 0 | 1 | 0 | 0 |", "| none | 0 | 0 | 0 | 0 |"):
+                  "**Run:** 1 of at most 2", "Seeded defects rated Confirmed or High | 0 of 23 |", "| Plain prompt | 12 | 12 | 1 | 0 |", "| Statuses | 12 | 12 | 0 | 0 |", "a-2 claim 3", "| Medium | 0 | 1 | 0 | 0 |", "| none | 0 | 0 | 0 | 0 |"):
         expect(words in page, (words, page))
     expect("missed" not in page and command(*scored)[0] == 1, "the report was written over")
 
@@ -306,7 +365,7 @@ def a_redo_replaces_the_marks(root):
     world = World(root, runs)
     world.hand_over()
     expect(world.grade(Host(runs), parallel=6)[0] == 0, "the grading")
-    test = small.Test(world.keys, world.out)
+    test = small.Test(world.keys, world.out, world.freeze)
     drawn = test.drawn()
     expect(len(drawn) == 15 and (gone[0], PLAIN) in {(one["case"], one["arm"]) for one in drawn}, drawn)
     answers = grader_agrees(world, test)
@@ -318,10 +377,39 @@ def a_redo_replaces_the_marks(root):
     # Every claim is held back by hand, and no problem is named.
     expect(small.redo(test, quiet, lambda question: "n" if "problem" in question else "c") == 0, "the redo")
     type_statuses(test, world, [])
-    f = small.find(CLAIMS, small.load(test, test.redone(), test.statuses()))
+    words = small.words_of(test, test.statuses())
+    f = small.find(CLAIMS, small.load(test, test.redone(), words), words)
+    page = "\n".join(small.report(test))
+    expect("The marks that differ" in page and "| unclear / " in page and "The grading was redone by hand." in page, page[:3000])
+    expect("Run:** 2 of at most 2" in "\n".join(small.report(test, number=2)), "the second run")
+    refuses(lambda: small.report(test, number=3), "repeated once")
     lost = sum(item.case == gone[0] and bars.is_defect(item) for item in CLAIMS)
     expect((f.tested["flagged"], f.plain["flagged"], f.plain["held_back"], f.plain["marked_down"]) == (0, 0, 24, 24), f)
-    expect(f.tested["held_back"] == 24 - lost and f.lost, "a lost slot stays lost")
+    expect(f.tested["held_back"] == 24 - lost and f.unread, "a lost slot stays lost")
+
+
+def a_failed_grading_hides_no_reply(root):
+    """The second grading of one reply fails twice. The maintainer still reads that reply, and the word High in it counts."""
+    runs = lead_of(8)
+    item = next(item for item in SEEDED if item.case == "a-3")
+    made_up.vary(runs, TESTED, [item], labels=["High"])
+
+    class Failing(Host):
+        def answer(self, texts):
+            given = super().answer(texts)
+            return {**given, "problems": []} if "PROBLEMS" in texts and f"slip a-3 {rules.PART_1.index(TESTED)} 1" in texts["OUTPUT"] else given
+    world = World(root, runs)
+    world.hand_over()
+    code, lines = world.grade(Failing(runs), parallel=1)
+    expect("1 lost" in "\n".join(lines), lines[-2:])
+    test = small.Test(world.keys, world.out, world.freeze)
+    answers = iter(grader_agrees(world, test))
+    expect(small.marks(test, quiet, lambda question: next(answers)) == 0, "the marks")
+    asked = type_statuses(test, world, [])
+    expect(len(asked) == 13 * 6, len(asked))
+    page = "\n".join(small.report(test))
+    expect("| None of 24 | 1 of 24 | missed |" in page and f"| a-3 | {item.id} | {item.kind} | High |" in page, page)
+    expect("**Correct that rule before any real use. Then repeat**" in page and "| Statuses | 12 | 12 | 0 | 1 |" in page, page)
 
 
 def two_lost_slots_stop_it(root):
@@ -339,20 +427,44 @@ def the_first_steps_know_the_plan(root):
     expect(code == 0 and "Part 1: 12 cases, 60 claims" in text and "Part 2: 0 packets" in text and "0 faults" in text, text)
     code, text = command("run", world.cases, world.base / "new", "--frozen", world.freeze_file, "--hashes", world.hash_file, "--dry-run")
     expect("round 1, plain: 12 slots" in text and "round 1, statuses: 12 slots" in text and "round 2" not in text and "Left: 24 slots" in text, text)
-    for name in ("plan.json", "small.py", "bars.md"):
-        kept = without(world.freeze_file, f"evals/small/{name}")
+    for name in ("evals/small/plan.json", "evals/small/small.py", "evals/small/bars.md", "evals/small/grader-prompt.md", ".claude-plugin/plugin.json"):
+        kept = without(world.freeze_file, name)
         code, text = command("run", world.cases, world.base / "new", "--frozen", world.freeze_file, "--hashes", world.hash_file, "--dry-run")
         expect(code == 1 and name in text, text)
         world.freeze_file.write_bytes(kept)
     for wrong in ([], ["none"]):
         expect(command(*wrong)[0] == 2, "a step that does not exist")
+    # The hashes come after both reviews, and no Codex session starts without its own home folder.
+    hashes = world.base / "new-hashes.json"
+    write = ("cases", world.cases, world.keys, "--write-hashes", hashes)
+    code, text = command(*write)
+    expect(code == 1 and "missing for author a and b" in text and not hashes.exists(), text)
+    for author in "ab":
+        rules.write_json(world.keys / "checks" / f"corrections-{author}.json", {})
+    code, text = command(*write)
+    expect(code == 0 and hashes.exists(), text)
+    for step in (("review", "a", world.cases, world.keys), ("grade", world.keys, world.out)):
+        code, text = command(*step, "--frozen", world.freeze_file)
+        expect(code == 1 and "--codex-home" in text, text)
+    expect(command("review", world.cases)[0] == 1, "a review without its author")
+    for good in ("a-1:claim:5", "b-6:claim:1"):
+        small.wrong_key(good)
+    for bad in ("a-1:claim:6", "a-1:trap:1", "c-1:claim:1"):
+        try:
+            small.wrong_key(bad)
+        except argparse.ArgumentTypeError:
+            continue
+        raise AssertionError(bad)
 
 
 def all_runs_start(root):
     """The stand-in for the host plays all 24 runs. Each arm gets its own prompt and skills, and nothing is repeated."""
     bench = selftest_batch.Bench(root, CASES)
-    listed = [rules.REPO / one["path"] for one in rules.read_json(bench.frozen)["files"]]
-    bench.frozen.write_text(json.dumps(freeze([str(path) for path in {*listed, *small.OWN}], bench.claude)), encoding="utf-8")
+    # The freeze holds exactly what the step `files` prints.
+    code, text = command("files")
+    listed = [rules.REPO / name for name in text.split()]
+    expect(code == 0 and [small.in_repo(path) for path in listed] == small.frozen_files(), text)
+    bench.frozen.write_text(json.dumps(freeze(list(map(str, listed)), bench.claude)), encoding="utf-8")
     lines, argv = [], bench.argv(whole=True)
     expect(run_batch.run(argv, bench.claude, lines.append) == 0, lines)
     records = bench.records()
@@ -363,12 +475,18 @@ def all_runs_start(root):
     expect(prompts == {PLAIN: 12, TESTED: 12}, prompts)
     expect(run_batch.run(argv, bench.claude, lines.append) == 0 and bench.count_launches() == 24, "a finished batch ran again")
     # The freeze of the full test does not cover this plan.
-    bench.frozen.write_text(json.dumps(freeze(list(map(str, listed)), bench.claude)), encoding="utf-8")
+    # The folder belongs to these settings, also for a freeze that holds both files.
+    pins = rules.read_json(bench.out / "index" / "batch.pins")
+    expect(pins["config_sha256"] == sha256((HERE / "plan.json").read_bytes()), pins)
+    rules.write_json(bench.out / "index" / "batch.pins", {**pins, "config_sha256": sha256((HERE.parent / "runner" / "arms.json").read_bytes())})
+    refuses(lambda: run_batch.run(argv, bench.claude, lines.append), "config_sha256")
+    bench.frozen.write_text(json.dumps(freeze([str(path) for path in listed if path not in small.OWN], bench.claude)), encoding="utf-8")
     refuses(lambda: run_batch.run(argv, bench.claude, lines.append), "the freeze does not hold these scripts")
 
 
 CHECKS = {
     "the plan follows the full test": the_plan_follows_the_full_test,
+    "the prompt lacks only the labels": the_prompt_lacks_only_the_labels,
     "the page and the script agree": the_page_and_the_script_agree,
     "scores: every reading has its turn": every_reading_has_its_turn,
     "scores: one strong word on a wrong claim decides": strong_words_need_no_vote,
@@ -378,6 +496,7 @@ CHECKS = {
     "maintainer: the letters": letters_are_read_rightly,
     "whole: from the records to the report": whole_test,
     "whole: a grading by hand replaces the marks": a_redo_replaces_the_marks,
+    "whole: a failed grading hides no reply": a_failed_grading_hides_no_reply,
     "whole: two lost slots stop it": two_lost_slots_stop_it,
     "whole: the first steps know the plan": the_first_steps_know_the_plan,
     "whole: all 24 runs start": all_runs_start,

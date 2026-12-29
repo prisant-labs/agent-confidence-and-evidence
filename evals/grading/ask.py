@@ -110,7 +110,7 @@ def redo_items(keys, there):
             for claim in keys[slot["case"]]["claims"] if claim["kind"] in (*DEFECTS, "accurate")]
 
 
-def marks(keys_folder, keys, drawn, say, ask, again="python ask.py redo"):
+def marks(keys_folder, keys, drawn, say, ask):
     path = keys_folder / "maintainer" / "marks.json"
     own = two_steps(drawn, keys, path, say, ask)
     found = draw.differences(drawn, own, keys, keys_folder / "grades")
@@ -121,7 +121,7 @@ def marks(keys_folder, keys, drawn, say, ask, again="python ask.py redo"):
         say(f"{number}. {line['case']}, claim {line['claim']}: you \"{line['marks'][0]}\", grader \"{line['marks'][1]}\"."
             f"{problem} {'DIFFERS' if line['differs'] else 'The same.'}")
     number = sum(line["differs"] for line in found)
-    say(f"{number} of {len(found)} differ. " + (f"The grading of part 1 must be redone by hand: {again}"
+    say(f"{number} of {len(found)} differ. " + ("The grading of part 1 must be redone by hand: python ask.py redo"
                                                  if number > draw.ALLOWED_DIFFERENCES else "The grading stands."))
     return 0
 

@@ -96,7 +96,8 @@ def faults(step, given, output, answer):
         for entry in answer["claims"]:
             silent = entry["reader_action"] == "none"
             need(quoted(entry["quote"], output, silent), "claim", entry["id"])
-            for label in entry["labels"]:
+            # The prompt of the small test asks for no labels.
+            for label in entry.get("labels", ()):
                 fault = quoted(label, output, False)
                 need(fault and fault.replace("quote", "label"), "claim", entry["id"])
     elif step == "B":

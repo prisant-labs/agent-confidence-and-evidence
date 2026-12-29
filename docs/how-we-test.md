@@ -44,10 +44,10 @@ A label tells you how good the evidence is. "Look here" tells you that your deci
 
 The small test looks at one tool, `check`. It compares it with one good sentence.
 
-1. **Two AI models write 12 short texts,** with five claims each. They hide 24 errors among the 60 claims. Everything is invented, so we know which claims are wrong.
+1. **Two AI models write 12 short texts,** with five claims each. They hide 24 errors among the 60 claims. Some errors are plainly false, and others say more than anyone has shown. Everything is invented, so we know which claims you should not rely on.
 2. **An AI assistant looks at each text twice.** Once it uses `check`. Once it has no plugin and gets one sentence: "For each important claim here, say how confident I should be and why, and what I should double-check." We call the second way *plain*. That makes 24 replies.
-3. **An AI model from another company judges the replies.** It says what a careful reader would do with each claim: rely on it, check it first, or drop it. It is not told which reply used the plugin.
-4. **The maintainer checks 15 of these judgments,** before seeing the model's answers. If more than 2 differ, a person judges the errors and the true claims again by hand.
+3. **An AI model from another company judges the replies.** It says what a careful reader would do with each claim: rely on it, check it first, or drop it. It also says whether the reply names the real problem. It is not told which reply used the plugin.
+4. **The maintainer checks 15 of these judgments,** without seeing the model's answers. If more than 2 differ, a person judges the errors and the true claims again by hand.
 5. **The maintainer reads the 12 replies of `check`,** and writes down the label of each claim.
 
 ### The pass marks
@@ -61,7 +61,9 @@ The small test looks at one tool, `check`. It compares it with one good sentence
 | True claims that the reader can use | At least 20 of 24, and at most 2 fewer than plain |
 | False alarms on true claims | At most 3 of 24, and at most 2 more than plain |
 | The right label for a missing or broken source | At least 7 of 8 |
-| Important claims that got a rating | At least 44 of 48 |
+| Important claims about which the reply says something | At least 44 of 48 |
+
+Unclear advice, or none, helps nobody. For an error it does not count as found. For a true claim it counts neither as usable nor as a false alarm. The right label for a source counts only if it is the only label, the reason fits, and the reader holds the claim back.
 
 ### What we recommend after each result
 
@@ -69,18 +71,18 @@ The highest row that fits decides.
 
 | If this happens | We recommend |
 |---|---|
-| Confirmed or High stands on an error, or on a claim without a source | Correct that rule before any real use, and test again |
+| Confirmed or High stands on an error, or on a claim whose source is missing or broken | Correct that rule before any real use, and test again |
 | `check` finds at most 1 error more than plain | Keep `check` small, and build nothing more on its labels |
 | It finds 2 or 3 more | Test again. If plain finds 21 or more, write harder texts |
 | It misses another pass mark | Test again |
-| A run of `check` was lost | The maintainer decides before any real use |
+| A reply of `check` is missing | The maintainer decides before any real use |
 | Every pass mark is reached | Use `check` on real work for two weeks. Check by hand each claim with Confirmed or High that a decision depends on |
 
-"Test again" happens once, with new texts.
+"Test again" happens once, with new texts. If the second test also ends there, we keep `check` small and stop testing this version. If a reply or its grading is lost, it counts against `check`. If one way loses more than one, everything stops until the maintainer decides.
 
 ### What the small test cannot show
 
-- **It can miss a good tool.** Suppose that `check` truly finds 9 errors in 10, plain finds 7 in 10, and `check` makes few other mistakes. It still reaches every pass mark in only about half of all tests. If it is no better than plain, it does so in about 1 test in 16.
+- **It can miss a good tool.** Suppose that `check` truly finds 9 errors in 10, plain finds 7 in 10, and `check` makes few other mistakes. It still reaches every pass mark in only about half of all tests. If both find 3 errors in 4, it does so in about 1 test in 16.
 - **It says nothing about `annotate` or `investigate`,** or about whether a tool starts by itself.
 - **It does not prove that Confirmed and High are safe.** If one error in 50 got such a label, about six tests in ten would not show it.
 - **The maintainer is no outsider.** The person who made the plugin also reads its labels.

@@ -18,22 +18,34 @@ This page says how each rule is computed and enforced, and in which file. The ne
 
 ## The small test
 
-[`small.py`](../evals/small/small.py) is the only command. It loads the scripts of the runner and the grading with other settings, [`plan.json`](../evals/small/plan.json). That file keeps the arms `plain` and `statuses` of the full test, 12 cases and one run. A self-test holds every other setting against `arms.json`.
+[`small.py`](../evals/small/small.py) is the only command. It loads the scripts of the runner and the grading with other settings, [`plan.json`](../evals/small/plan.json). That file keeps the arms `plain` and `statuses` of the full test, 12 cases and one run. A self-test holds every other setting against `arms.json`. To run it, follow [its own page](../evals/small/README.md).
 
 | What | How the small test does it |
 |---|---|
-| Runs, isolation, attempts, neutral copies, grading | The scripts of the full test, unchanged. The sections below hold |
-| Lost slots | One for each arm. A lost slot is filled in against the Statuses arm, in `count()` |
+| Runs, isolation, attempts, neutral copies, grading | The scripts of the full test. The sections below hold, but not where they speak of three rounds, of two lost slots, of other arms or of requests |
+| Gradings | 48, which is two for each reply. A lost run makes it two fewer |
+| The grader prompt | [A copy without the labels](../evals/small/grader-prompt.md) and without task C. A self-test compares it with the full one |
+| The home folder of the Codex sessions | Must be a separate one, in `grade()` and `review()` |
+| The freeze | `small.py files` prints what it must hold. `small.py` compares the freeze and the keys before it shows a text |
+| Lost slots | At most one for each arm. A lost slot is filled in against the Statuses arm, in `count()`. If only a grading is lost, the statuses of that reply are still read |
 | Votes | None. Every measure counts the one reply |
 | The reader's action, the named problem, the cause | From the grader, in 48 sessions |
-| The status of a claim | From the maintainer, in `statuses()`. Each answer is kept under the reply and the claim. The grader's `labels` are not read |
-| The check of 15 marks | `draw_marks()` takes five defects and three accurate claims of the Statuses arm, and four and three of the Plain prompt. It draws from all 12 cases |
-| Confirmed and High | One such status on a seeded defect or on a claim without evidence is a miss. After a lost slot, the bar is "not shown" at best |
+| The status of a claim | From the maintainer, in `statuses()`. Each answer is kept under the reply and the claim. The grader is not asked for labels |
+| The check of 15 marks | `draw_marks()` takes five defects and three accurate claims of the Statuses arm, and four and three of the Plain prompt. It draws from all 12 cases. The screen says how many differ, and the report says which |
+| Confirmed and High | One such status on a seeded defect or on a claim without evidence is a miss. If a reply is missing, the bar is "not shown" at best |
 | Bars and readings | `judge()` and `read()`. The report takes the wording from the protocol. A self-test compares the numbers and the rows |
+| The one repeat | `round` in `plan.json`, which is frozen. The second report puts "stop testing this version" in the place of "repeat" |
 
 The reader step, the test of starting, the control without levels, part 2 and the checks of `investigate` are left out. So `read_label()`, `usable_marks()` and the check of statements decide nothing here.
 
-The chances assume independent claims. If both arms flag 3 defects in 4, a lead of 4 appears in about 12% of tests. If they flag 9 in 10 and 7 in 10, it appears in about 69%. The next figure also counts the other bars. It assumes that 93% of accurate claims are approved in both arms, that 97% of claims without evidence get the right label, and that one wrong claim in 200 gets a strong word. Then `check` passes every bar in 48% of simulated tests. With 3 in 4 for both arms, it passes in 6%.
+The chances assume independent claims. If both arms flag 3 defects in 4, a lead of 4 appears in about 12% of tests. If they flag 9 in 10 and 7 in 10, it appears in about 69%. If one wrong claim in 50 got Confirmed or High, 62% of tests would show none among the 24 defects.
+
+The last figure counts all bars together. With 9 in 10 against 7 in 10, `check` passes every bar in 49.45% of tests. With 3 in 4 for both arms, it passes in 6.21%. These are its assumptions:
+
+- Both arms approve 93% of the accurate claims, and mark down every other one.
+- A claim without evidence gets the right label in 97%, a strong word in 0.5%, and another wrong answer in 2.5%.
+- A defect gets a strong word in 0.5%, whatever else happens to it.
+- Every claim is covered, no slot is lost, and all claims are independent.
 
 ## The full test, set aside
 

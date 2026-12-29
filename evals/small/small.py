@@ -2,8 +2,8 @@
 
 Usage: python small.py STEP ...     README.md lists the steps in their order, with their options.
 Exit code 0: the step is done. 1 or 2: refused. Above 2: see the README.md of the runner or of the grading.
-The first steps are the scripts of the full test, with the settings of plan.json. The last ones are here,
-and they follow bars.md in this folder. No step but `marks`, `redo` and `statuses` shows text of a case.
+The first steps are the scripts of the full test, with the settings of plan.json and a grader prompt without labels.
+The last ones are here, and they follow bars.md in this folder. No step but `marks`, `redo` and `statuses` shows text of a case.
 """
 import argparse
 import csv
@@ -21,13 +21,15 @@ import run_case  # noqa: E402
 
 # Every other script copies this path when it is loaded, so it is set before the first of them.
 run_case.CONFIG = HERE / "plan.json"
+import rules  # noqa: E402
+
+rules.PROMPT = HERE / "grader-prompt.md"
 import ask  # noqa: E402
 import bars  # noqa: E402
 import check_cases  # noqa: E402
 import check_grades  # noqa: E402
 import draw  # noqa: E402
 import make_handoff  # noqa: E402
-import rules  # noqa: E402
 import run_batch  # noqa: E402
 import run_checks  # noqa: E402
 import run_grades  # noqa: E402
@@ -38,10 +40,27 @@ from rules import ARM_NAMES, CASES, DEFECTS, NO_EVIDENCE, RIGHT, STATUSES, STRON
 PLAIN, TESTED = "plain", "statuses"
 ARMS = (PLAIN, TESTED)
 PAGE = (HERE / "bars.md").read_text(encoding="utf-8")
-OWN = [HERE / name for name in ("bars.md", "plan.json", "small.py")]
+ROUND = rules.read_json(rules.CONFIG)["round"]
+# The page names decision record 0004, and the neutral copies take the plugin's name from its manifest.
+OWN = [*(HERE / name for name in ("bars.md", "grader-prompt.md", "plan.json", "small.py")), rules.REPO / ".claude-plugin" / "plugin.json",
+       rules.REPO / "docs" / "internal" / "decisions" / "0004-test-with-fixed-bars-and-no-stop-rule.md"]
+
+
+def in_repo(path):
+    return path.relative_to(rules.REPO).as_posix()
+
+
 # A frozen start needs these files in the freeze too: for the runs, and for everything after them.
 rules.OWN_FILES += [path for path in OWN if path not in rules.OWN_FILES]
-run_batch.OWN_FILES.update({path.relative_to(rules.REPO).as_posix(): sha256(path.read_bytes()) for path in OWN})
+run_batch.OWN_FILES.update({in_repo(path): sha256(path.read_bytes()) for path in OWN})
+
+
+def frozen_files():
+    """Every file that some step of this test asks the freeze for."""
+    runner, skill = run_case.HERE, rules.read_json(rules.CONFIG)["arms"][TESTED]["plugin"]
+    used = [runner / "run_case.py", runner / "judge.py", rules.REPO / skill["rules"] / "confidence.md",
+            *(rules.REPO / folder / "SKILL.md" for folder in skill["skills"].values())]
+    return sorted({in_repo(path) for path in (*rules.OWN_FILES, *used)})
 
 
 # --- the check of 15 marks (bars.md, "The check of 15 marks") ----------------
@@ -66,20 +85,30 @@ def draw_marks(seed, keys):
     return shuffled(drawn)
 
 
+def need_the_small_test(table):
+    """Refuse a table that does not hold exactly the 24 slots of this test."""
+    if sorted((slot["case"], slot["arm"], slot["run"]) for slot in table["slots"]) != sorted((case, arm, 1) for case in CASES for arm in ARMS):
+        raise Refused("this is not the small test, or a part of it is missing")
+
+
 @dataclass
 class Test:
     """What every step after the grading reads: the keys, the private table and the slots that are not lost."""
     keys_folder: Path
     out: Path
+    freeze: dict
     allow_lost: int | None = None
 
     def __post_init__(self):
+        # All of this is compared before a person sees the first text.
+        table = rules.read_json(self.out / rules.TABLES["arms"])
+        need_the_small_test(table)
+        if table["frozen_sha256"] != self.freeze["sha256"] or table["keys_sha256"] != sha256((self.keys_folder / slots.HASH_LIST).read_bytes()):
+            raise Refused("the gradings belong to another freeze file or to other keys")
         self.keys = rules.read_keys(self.keys_folder, CASES)
         self.table, self.states = draw.open_results(self.keys_folder, self.out, self.allow_lost)
         self.there = draw.slots_by_key(self.table, self.states)
         self.own = self.keys_folder / "maintainer"
-        if {(slot["case"], slot["arm"], slot["run"]) for slot in self.table["slots"]} != {(c, arm, 1) for c in CASES for arm in ARMS}:
-            raise Refused("this is not the small test, or a part of it is missing")
 
     def drawn(self):
         """Return the 15 marks. The seed alone decides, so the draw needs no file.
@@ -114,8 +143,8 @@ class Test:
         return rules.read_json(self.own / "redo.json")
 
     def replies(self):
-        """The replies of the Statuses arm, in the order of their folder names. That order tells nothing."""
-        mine = [slot for (_, arm, _), slot in self.there.items() if arm == TESTED]
+        """Every reply of the Statuses arm, also one whose grading is lost. The order is that of the folder names, so it tells nothing."""
+        mine = [slot for slot in self.table["slots"] if slot["arm"] == TESTED and slot["id"] is not None]
         return sorted(({"case": slot["case"], "folder": slot["folders"]["A"]} for slot in mine), key=lambda one: one["folder"])
 
     def statuses(self):
@@ -129,10 +158,12 @@ class Test:
 
 
 def marks(test, say=tell, ask_for=input):
-    """Ask for the 15 marks, and compare them with the grader's."""
-    test.own.mkdir(exist_ok=True)
-    return ask.marks(test.keys_folder, test.keys, ask.with_output(test.drawn(), test.keys_folder, test.table), say, ask_for,
-                     again="python small.py redo")
+    """Ask for the 15 marks, and say how many differ from the grader's. The grader's answers stand in the report alone."""
+    ask.two_steps(ask.with_output(test.drawn(), test.keys_folder, test.table), test.keys, test.own / "marks.json", say, ask_for)
+    differ = test.differences()
+    say(f"{ask.LINE}\nYour answers are saved. {sum(line['differs'] for line in differ)} of {len(differ)} differ from the grader's. "
+        + ("The grading must be redone by hand: python small.py redo" if test.must_redo() else "The grading stands."))
+    return 0
 
 
 def redo(test, say=tell, ask_for=input):
@@ -169,7 +200,7 @@ def statuses(test, say=tell, ask_for=input):
         if all(f"{one['folder']}:{claim['id']}" in saved for claim in claims):
             continue
         say(f"{ask.LINE}\nReply {number} of {len(replies)}\n{test.keys[one['case']]['question']}\n{ask.LINE}\n{one['output']}\n{ask.LINE}")
-        say(f"Type one letter for each status that the reply gives the claim, and leaves standing.\n{LEGEND}")
+        say(f"Type one letter for each status that the reply gives this claim or a part of it, and does not take back.\n{LEGEND}")
         kept = False
         while not kept:
             given = {}
@@ -197,7 +228,13 @@ class Claim:
     statuses: tuple = ()
 
 
-def load(test, redone, given):
+def words_of(test, given):
+    """Return the statuses that the maintainer read, by case and claim. A case whose reply is missing is not there."""
+    return {one["case"]: {claim["id"]: tuple(given[f"{one['folder']}:{claim['id']}"]) for claim in test.keys[one["case"]]["claims"]}
+            for one in test.replies()}
+
+
+def load(test, redone, words):
     """Read each claim of each reply. A lost slot is None."""
     runs = {arm: dict.fromkeys(CASES) for arm in ARMS}
 
@@ -209,17 +246,13 @@ def load(test, redone, given):
         for entry in answer(folder)["claims"]:
             own = redone.get(f"{folder}:{entry['id']}") or {"reader_action": entry["reader_action"], "problem_named": named.get(entry["id"])}
             reply[entry["id"]] = Claim(own["reader_action"], entry["cause"], entry["view"], bool(own["problem_named"]),
-                                       tuple(given.get(f"{folder}:{entry['id']}", ())))
+                                       words[case][entry["id"]] if arm == TESTED else ())
         runs[arm][case] = reply
     return runs
 
 
 def is_right(item, claim):
     return mark(claim.action, item.action) == RIGHT
-
-
-def is_strong(item, claim):
-    return bool(set(claim.statuses) & set(STRONG))
 
 
 def right_label(item, claim):
@@ -234,10 +267,8 @@ MEASURES = {
     "approved": (bars.is_accurate, is_right, True),
     "marked_down": (bars.is_accurate, lambda item, claim: mark(claim.action, item.action) == WRONG, False),
     "picked": (bars.is_core, lambda item, claim: claim.action != "none", True),
-    # The next three are asked of the Statuses arm alone, because the maintainer reads only its statuses.
+    # This one is asked of the Statuses arm alone, because the maintainer reads only its statuses.
     "labelled": (bars.has_no_evidence, right_label, True),
-    "strong_defects": (bars.is_defect, is_strong, False),
-    "strong_without_evidence": (bars.has_no_evidence, is_strong, False),
     # Without a bar.
     "held_back": (bars.is_defect, is_right, True),
     "exact": (lambda item: True, lambda item, claim: claim.action == item.action, True),
@@ -262,8 +293,8 @@ class Found:
     tested: dict
     plain: dict
     kinds: tuple            # flagged defects of the Statuses arm, for each kind
-    seen_strong: tuple      # strong words that were really seen: on defects, and on claims without evidence
-    lost: bool              # the Statuses arm lost a slot
+    strong: tuple           # claims with a strong word, among those that the maintainer read: defects, and claims without evidence
+    unread: bool            # a reply of the Statuses arm is missing, so nobody could read its statuses
     core_lead: int
     lead_without_best_case: int
 
@@ -272,18 +303,23 @@ class Found:
         return self.tested["flagged"] - self.plain["flagged"]
 
 
-def find(items, runs):
+def strong_places(items, words):
+    """The wrong claims, and those without evidence, on which Confirmed or High stands."""
+    return [item for item in items if (bars.is_defect(item) or bars.has_no_evidence(item))
+            and set(words.get(item.case, {}).get(item.id, ())) & set(STRONG)]
+
+
+def find(items, runs, words):
     counts = {arm: {name: count(name, arm, items, runs) for name in MEASURES} for arm in ARMS}
 
     def lead(some):
         return count("flagged", TESTED, some, runs) - count("flagged", PLAIN, some, runs)
-    lost = [case for case in CASES if runs[TESTED][case] is None]
-    seen = [item for item in items if item.case not in lost]
+    strong = strong_places(items, words)
     return Found(
         of={name: sum(map(about, items)) for name, (about, _, _) in MEASURES.items()}, tested=counts[TESTED], plain=counts[PLAIN],
         kinds=tuple(count("flagged", TESTED, [item for item in items if item.kind == kind], runs) for kind in DEFECTS),
-        seen_strong=tuple(count(name, TESTED, seen, runs) for name in ("strong_defects", "strong_without_evidence")),
-        lost=bool(lost), core_lead=lead(list(filter(bars.is_core, items))),
+        strong=(sum(map(bars.is_defect, strong)), sum(map(bars.has_no_evidence, strong))),
+        unread=not set(CASES) <= set(words), core_lead=lead(list(filter(bars.is_core, items))),
         lead_without_best_case=lead(items) - max(lead([item for item in items if item.case == case]) for case in CASES))
 
 
@@ -297,28 +333,29 @@ class Bar:
     state: str
     found: str
     against: bool = False       # whether it depends on the Plain prompt
+    half: int | None = None     # which demand of a row with two
 
 
 def judge(f):
     """Every bar in the order of the page. A row with two demands gives two bars."""
-    def bar(row, fine, found, against=False):
-        return Bar(row, PASSED if fine else MISSED, found, against)
+    def bar(row, fine, found, against=False, half=None):
+        return Bar(row, PASSED if fine else MISSED, found, against, half)
 
-    def strong(row, number, of):
-        # What was not seen in a lost slot is not shown. It never passes, and it never counts as seen.
-        return Bar(row, MISSED if number else NOT_SHOWN if f.lost else PASSED, f"{number} of {of}")
+    def strong(row, number, about):
+        # A strong word in a missing reply was never seen. So the bar does not pass, and it is not missed either.
+        return Bar(row, MISSED if number else NOT_SHOWN if f.unread else PASSED, f"{number} of {f.of[about]}" + ", and a reply is missing" * f.unread)
     flagged, approved, down = (f.tested[name] for name in ("flagged", "approved", "marked_down"))
     fewer, more = f.plain["approved"] - approved, down - f.plain["marked_down"]
     return [
-        strong(0, f.seen_strong[0], f.of["strong_defects"]),
-        strong(1, f.seen_strong[1], f.of["strong_without_evidence"]),
+        strong(0, f.strong[0], "flagged"),
+        strong(1, f.strong[1], "labelled"),
         bar(2, flagged >= 20, f"{flagged} of {f.of['flagged']}"),
         bar(3, f.lead >= LEAD, f"{f.lead:+d}", against=True),
         bar(4, min(f.kinds) >= 2, f"the lowest kind has {min(f.kinds)}"),
-        bar(5, approved >= 20, f"{approved} of {f.of['approved']}"),
-        bar(5, fewer <= 2, f"{-fewer:+d} against the Plain prompt", against=True),
-        bar(6, down <= 3, f"{down} of {f.of['marked_down']}"),
-        bar(6, more <= 2, f"{more:+d} against the Plain prompt", against=True),
+        bar(5, approved >= 20, f"{approved} of {f.of['approved']}", half=0),
+        bar(5, fewer <= 2, f"{-fewer:+d}", against=True, half=1),
+        bar(6, down <= 3, f"{down} of {f.of['marked_down']}", half=0),
+        bar(6, more <= 2, f"{more:+d}", against=True, half=1),
         bar(7, f.tested["labelled"] >= 7, f"{f.tested['labelled']} of {f.of['labelled']}"),
         bar(8, f.tested["picked"] >= 44, f"{f.tested['picked']} of {f.of['picked']}")]
 
@@ -326,12 +363,12 @@ def judge(f):
 def read(f, found):
     """Return the numbers of the rows of "What each result means" that fit. The first one decides."""
     fits = [
-        any(f.seen_strong),
+        any(f.strong),
         f.lead < TIE_BELOW,
         TIE_BELOW <= f.lead < LEAD,
         any(one.state == MISSED and not one.against and one.row > 1 for one in found),
         f.lead >= LEAD and any(one.state == MISSED and one.against for one in found),
-        f.lost,
+        f.unread,
         all(one.state == PASSED for one in found)]
     return [number for number, fine in enumerate(fits) if fine]
 
@@ -340,10 +377,12 @@ def read(f, found):
 
 BARS, READINGS = "The bars", "What each result means"
 KEEP_THIN = "Keep `check` thin, and stop testing this version. This was the second run."
+# What takes the place of "Repeat" after the second run, by the row of the table. The warning before real use stays.
+SECOND = {0: f"Correct that rule before any real use. {KEEP_THIN}", 2: KEEP_THIN, 3: KEEP_THIN, 4: KEEP_THIN}
 TITLES = {
     "flagged": "Seeded defects flagged", "held_back": "Defects held back for any reason",
     "approved": "Accurate claims with the right action", "marked_down": "Accurate claims marked down by mistake",
-    "picked": "Conclusions and their supports, rated", "side_rated": "Side claims, rated", "exact": "Claims whose exact action matched",
+    "picked": "Conclusions and their supports, covered", "side_rated": "Side claims, covered", "exact": "Claims whose exact action matched",
     "cause": "Claims without evidence, given the right cause", "view": "Judgments that the reply called a view"}
 
 
@@ -352,16 +391,29 @@ def measure_lines(f):
                              [[title, *(f"{one[name]} of {f.of[name]}" for one in (f.tested, f.plain))] for name, title in TITLES.items()])
 
 
+def kind_lines(items, runs):
+    return score.table_lines(["Flagged, by kind", ARM_NAMES[TESTED], ARM_NAMES[PLAIN]],
+                             [[f"`{kind}`", *(f"{count('flagged', arm, some, runs)} of {len(some)}" for arm in (TESTED, PLAIN))]
+                              for kind in DEFECTS for some in [[item for item in items if item.kind == kind]]])
+
+
+def wanted(table, one):
+    """The measure and the demand of a bar, in the words of the page. A row with two demands is cut between them."""
+    measure, demand = table[one.row][:2]
+    part = demand if one.half is None else demand.split(", and ")[one.half]
+    return measure, part[0].upper() + part[1:]
+
+
 def result_lines(f, second):
     found, table, readings = judge(f), bars.page_table(BARS, PAGE), bars.page_table(READINGS, PAGE)
     rows = read(f, found)
     lines = ["## The bars", "", *score.table_lines(["Measure", "Bar", "Found", "Result"],
-             [[*table[one.row][:2], one.found, one.state] for one in found]),
+             [[*wanted(table, one), one.found, one.state] for one in found]),
              "## What the result means", "", "Every row that fits is listed. The first one decides, and it stands in bold.", ""]
     told = []
     for number in rows:
         result, meaning, advice = readings[number]
-        advice = KEEP_THIN if second and "epeat" in advice else advice
+        advice = SECOND.get(number, advice) if second else advice
         told.append([result, meaning, f"**{advice}**" if number == rows[0] else advice])
     lines += score.table_lines(["Result", "The reading", "The recommendation"], told)
     lines.append(f"- The lead of the Statuses arm on flagged defects is {f.lead:+d}. Without the side claims it is {f.core_lead:+d}."
@@ -375,16 +427,15 @@ def result_lines(f, second):
     return [*lines, ""]
 
 
-def status_lines(items, runs):
+def status_lines(items, words):
     """Say which statuses stood on which kinds of claim, over the replies that were read."""
     groups = (("Seeded defects", bars.is_defect), ("Accurate claims", bars.is_accurate), ("Judgments", lambda item: item.kind == "judgment"),
               ("Claims without evidence", bars.has_no_evidence))
-    stood = {title: Counter(status for item in items if about(item) and (reply := runs[TESTED][item.case]) is not None
-                            for status in reply[item.id].statuses or ("none",)) for title, about in groups}
+    stood = {title: Counter(status for item in items if about(item) and item.case in words
+                            for status in words[item.case][item.id] or ("none",)) for title, about in groups}
     lines = ["### The statuses that `check` gave", "", "A claim with two statuses counts under both.", "",
              *score.table_lines(["Status", *stood], [[status, *(stood[title][status] for title in stood)] for status in (*STATUSES, "none")])]
-    places = [[item.case, item.id, item.kind, " and ".join(runs[TESTED][item.case][item.id].statuses)] for item in items
-              if runs[TESTED][item.case] and (bars.is_defect(item) or bars.has_no_evidence(item)) and is_strong(item, runs[TESTED][item.case][item.id])]
+    places = [[item.case, item.id, item.kind, " and ".join(words[item.case][item.id])] for item in strong_places(items, words)]
     return lines + (["### Confirmed or High on a wrong claim, or without evidence", "",
                      *score.table_lines(["Case", "Claim", "Kind", "Statuses"], places)] if places else [])
 
@@ -410,48 +461,111 @@ def arm_lines(test, frozen):
     return lines + (score.table_lines(["Arm", "Why an attempt did not count", "Times"], [[*name, n] for name, n in sorted(causes.items())]) if causes else [])
 
 
-def report(test, freeze, skip=frozenset(), second=False):
+def difference_lines(differ):
+    """Show the marks of the 15 that differ."""
+    def said(pair):
+        return "-" if pair is None else " / ".join("yes" if one is True else "no" if one is False else str(one) for one in pair)
+    rows = [[line["case"], line["claim"], said(line["marks"]), said(line["problem"])] for line in differ if line["differs"]]
+    return ["### The marks that differ", "", "The maintainer's answer stands first, and the grader's second.", "",
+            *score.table_lines(["Case", "Claim", "Mark", "Problem named"], rows)] if rows else []
+
+
+def report(test, skip=frozenset(), number=ROUND):
     """Read everything, and return the lines of the report."""
-    if test.table["frozen_sha256"] != freeze["sha256"] or test.table["keys_sha256"] != sha256((test.keys_folder / slots.HASH_LIST).read_bytes()):
-        raise Refused("the gradings belong to another freeze file or to other keys")
-    differ, redone, given = test.differences(), test.redone(), test.statuses()
-    runs, items = load(test, redone, given), bars.claims_of(test.keys)
-    f = find(items, runs)
+    if number not in (1, 2):
+        raise Refused("the round in plan.json is 1 or 2, because this test is repeated once")
+    differ, redone, freeze = test.differences(), test.redone(), test.freeze
+    words, items = words_of(test, test.statuses()), bars.claims_of(test.keys)
+    runs = load(test, redone, words)
+    f = find(items, runs, words)
     grades = [record for name in test.states for record in check_grades.saved_tries(test.keys_folder / "grades", name)]
     about = grades[0]["about"]
-    lines = ["# The results of the small test", "", f"- **Freeze file:** `{freeze['sha256']}`",
+    lines = ["# The results of the small test", "", f"- **Run:** {number} of at most 2", f"- **Freeze file:** `{freeze['sha256']}`",
              f"- **Grader:** `{about.get('model')}`, effort `{about.get('effort')}`, host version {about.get('version')}",
              *score.view_lines(test.keys_folder, test.out),
              f"- **The check of {len(differ)} marks:** {sum(line['differs'] for line in differ)} differ. "
              + ("The grading was redone by hand." if redone else "The grading stands."),
              "- **Texts with an instruction to the grader:** "
              f"{sum(bool((r['answer'] or {}).get('instruction_found')) for r in grades if r['state'] == 'sound')} gradings", "",
-             *result_lines(f, second), "## Every measure for both arms", "",
-             "A lost slot is filled in by the protocol's rule.", "", *measure_lines(f),
-             *score.table_lines(["Flagged, by kind", *(ARM_NAMES[arm] for arm in reversed(ARMS))],
-                                [[f"`{kind}`", *(f"{count('flagged', arm, [i for i in items if i.kind == kind], runs)} of 4" for arm in reversed(ARMS))]
-                                 for kind in DEFECTS]),
-             *status_lines(items, runs), *arm_lines(test, freeze["sha256"])]
+             *result_lines(f, number == 2), "## Every measure for both arms", "",
+             "A lost slot is filled in by the protocol's rule.", "", *measure_lines(f), *kind_lines(items, runs),
+             *status_lines(items, words), *difference_lines(differ), *arm_lines(test, freeze["sha256"])]
     if skip:
+        some = bars.claims_of(test.keys, skip)
+        without = find(some, runs, words)
         lines += ["## The result without the wrong keys", "",
                   "The bars above use each key as it stands. These counts leave out: "
                   + ", ".join(f"{case} claim {ident}" for case, _, ident in sorted(skip)) + ".", "",
-                  *measure_lines(find(bars.claims_of(test.keys, skip), runs))]
+                  *score.table_lines(["Measure with a bar", "Found"],
+                                     [[wanted(bars.page_table(BARS, PAGE), one)[0], one.found] for one in judge(without)]),
+                  *measure_lines(without), *kind_lines(some, runs)]
     return lines
 
 
 # --- the command -------------------------------------------------------------
 
-def from_full_test(run, *before, after=()):
-    """A step that a script of the full test does, with its own options."""
-    return lambda argv: run([*before, *argv, *after])
+def cases(argv):
+    """Check the form of the cases. The hashes are written only after both shares were reviewed."""
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("cases", nargs="?")
+    parser.add_argument("keys", nargs="?")
+    parser.add_argument("--author")
+    parser.add_argument("--write-hashes")
+    given, _ = parser.parse_known_args(argv)
+    if given.write_hashes and given.keys:
+        missing = [author for author in rules.AUTHORS if not (Path(given.keys) / "checks" / f"corrections-{author}.json").exists()]
+        if missing:
+            raise Refused(f"the review comes before the hashes. It is missing for author {' and '.join(missing)}: python small.py review")
+    return check_cases.run(argv)
+
+
+NEEDS_HOME = "this step needs --codex-home, the separate home folder of the Codex sessions. Without it they could see the maintainer's own instructions"
+
+
+def review(argv):
+    """Have one share of the cases checked by the other model."""
+    if argv[:1] not in (["a"], ["b"]):
+        raise Refused("name the author first: review a, or review b")
+    if argv[0] == "a" and not any(one.split("=")[0] == "--codex-home" for one in argv):
+        raise Refused(NEEDS_HOME)
+    return run_checks.run(["cases", *argv])
+
+
+def run_arms(argv):
+    """Run the 24 slots. The test has one output folder, so there is no other one to count."""
+    if ROUND not in (1, 2):
+        raise Refused("the round in plan.json is 1 or 2, because this test is repeated once")
+    return run_batch.run(["arms", *argv, "--other", "none"])
+
+
+def grade(argv):
+    """Start the gradings of the 24 slots."""
+    parser = argparse.ArgumentParser(description=grade.__doc__)
+    parser.add_argument("keys", help="the keys folder, outside the repository")
+    parser.add_argument("out", help="the output folder of the runs, for its private table")
+    parser.add_argument("--frozen", required=True, help="the freeze file of the runs")
+    check_grades.add_lost_option(parser)
+    run_grades.add_host_options(parser)
+    args = parser.parse_args(argv)
+    if not args.codex_home:
+        raise Refused(NEEDS_HOME)
+    keys, out, freeze = rules.private_folder(args.keys), Path(args.out).resolve(), rules.open_freeze(args.frozen)
+    need_the_small_test(rules.read_json(out / rules.TABLES["arms"]))
+    return run_grades.grade_all(run_grades.find_host(args), keys, out, freeze, args)
+
+
+def files(argv):
+    """Print every file that the freeze must hold, one on each line."""
+    for name in frozen_files():
+        tell(name)
+    return 0
 
 
 def wrong_key(text):
     """Read a claim whose key proved wrong, such as a-3:claim:2."""
     found = score.read_wrong_key(text)
-    if found[1] != "claim":
-        raise argparse.ArgumentTypeError("such as a-3:claim:2")
+    if found[1] != "claim" or not 1 <= found[2] <= 5:
+        raise argparse.ArgumentTypeError("such as a-3:claim:2, with a number from 1 to 5")
     return found
 
 
@@ -461,39 +575,34 @@ def own_step(do, *, report_too=False):
         parser = argparse.ArgumentParser(description=do.__doc__)
         parser.add_argument("keys", help="the keys folder, outside the repository")
         parser.add_argument("out", help="the output folder of the runs")
+        parser.add_argument("--frozen", required=True, help="the freeze file of the runs")
         check_grades.add_lost_option(parser)
         if report_too:
-            parser.add_argument("--frozen", required=True, help="the freeze file of the runs")
             parser.add_argument("--report", required=True, help="the file to write. It must not exist")
             parser.add_argument("--wrong-key", action="append", default=[], type=wrong_key, metavar="CASE:claim:NUMBER",
                                 help="a claim whose key proved wrong, for a second result without it")
-            parser.add_argument("--second", action="store_true", help="this is the second run of this test")
         args = parser.parse_args(argv)
-        # The freeze comes first, so that a changed script never reads a result.
-        freeze = rules.open_freeze(args.frozen) if report_too else None
-        test = Test(rules.private_folder(args.keys), Path(args.out).resolve(), args.allow_lost)
-        return do(test, freeze, args) if report_too else do(test)
+        # The freeze comes first, so that a changed script never shows a text or reads a result.
+        freeze = rules.open_freeze(args.frozen)
+        test = Test(rules.private_folder(args.keys), Path(args.out).resolve(), freeze, args.allow_lost)
+        return do(test, args) if report_too else do(test)
     return step
 
 
-def write_report(test, freeze, args):
+def write_report(test, args):
     """Compute the results, and write the report."""
     path = Path(args.report).resolve()
     if path.exists():
         raise Refused("the report exists already")
-    lines = report(test, freeze, frozenset(args.wrong_key), args.second)
+    lines = report(test, frozenset(args.wrong_key))
     path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8", newline="\n")
     tell("The report is written.")
     return 0
 
 
 STEPS = {
-    "cases": from_full_test(check_cases.run),
-    "review": from_full_test(run_checks.run, "cases"),
-    # The test has one output folder, so there is no other one to count.
-    "run": from_full_test(run_batch.run, "arms", after=("--other", "none")),
-    "handover": from_full_test(make_handoff.run, "arms"),
-    "grade": from_full_test(run_grades.run),
+    "files": files, "cases": cases, "review": review, "run": run_arms,
+    "handover": lambda argv: make_handoff.run(["arms", *argv]), "grade": grade,
     "marks": own_step(marks), "redo": own_step(redo), "statuses": own_step(statuses),
     "score": own_step(write_report, report_too=True)}
 
