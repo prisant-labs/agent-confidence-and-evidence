@@ -48,6 +48,7 @@ Against: the evidence against it, or where you looked and found none
 Gap: what is missing
 Narrowest wording: the most that the evidence supports
 Would change it: what would raise the status, and what would lower it
+Before acting: beside LOOK HERE only, what to check first, or what not to rely on
 ```
 
 Include the basis, the gap and "Look here" only where the rules page calls for them. Keep the "Narrowest wording" line even when the claim can stand as worded, and say that it can. When no wording is supported, say so.

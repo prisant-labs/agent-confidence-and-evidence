@@ -78,20 +78,20 @@ Credit the new agent only if it started without this history and returned filled
 Reply in this form.
 
 ```text
-4 of 6 claims rated. 1 needs a look. I wrote this text, so a check with --fresh would be more independent.
+4 of 6 claims rated. 2 need a look. I wrote this text, so a check with --fresh would be more independent.
 
 1. LOOK HERE · inferred · indirect: "Night deliveries will cut our driving time by a fifth."
    Checked: trial.md reports that cut for one city fleet, and routes.csv lists only rural routes (both read 2026-04-14).
    Gap: the trial credits the cut to empty city streets, which our routes do not use.
    Safer wording: "In one city trial, night deliveries cut driving time by a fifth."
    Next: drive two of our routes at night for a week, and compare the times.
-2. Source unavailable: "Last year's audit praised our drivers."
-   Checked: the text names the audit report, which is not among the files.
-   Next: ask the audit firm for the report.
-3. sourced · single: "Loading bays cost less at night."
+2. LOOK HERE · sourced · single: "Loading bays cost less at night."
    Checked: a trade magazine says so (secondary, example.com/bays, read 2026-04-14). A search found nothing against it.
    Gap: no second source was found, and the city's own price list was not online.
    Next: ask the city for its price list.
+3. Source unavailable: "Last year's audit praised our drivers."
+   Checked: the text names the audit report, which is not among the files.
+   Next: ask the audit firm for the report.
 4. Judgment: "We should move to night deliveries." The text compares no other option.
 
 Not rated in this pass (2): the size of the fleet, the start date.
@@ -102,7 +102,7 @@ Not rated in this pass (2): the size of the fleet, the start date.
 - **Checked:** what you opened, ran or counted, and the date. Put evidence against the claim here too. Name each source that you could not open, and say why. For Check failed, say what you tried and give the error.
 - **Gap:** what exactly is missing. Leave the line out when the claim has no gap.
 - **Safer wording:** the narrowest wording that the evidence supports. Leave the line out when the claim does not go beyond its evidence.
-- **Next:** the cheapest step that could change the rating. Leave the line out when no step is worth taking.
+- **Next:** the cheapest step that could change the rating. Beside LOOK HERE, always give the line, as the rules page asks. Otherwise leave it out when no step is worth taking.
 - **Not rated in this pass:** the count, and each claim in a few words. Leave it out when you rated every claim.
 
 List the worst first, in this order. Inside each group, put the most consequential claim first.

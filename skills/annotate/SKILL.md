@@ -49,7 +49,7 @@ With `--fresh`, the new agent does steps 2 and 3, and you do the others.
 
 ## The mark
 
-A mark holds the number of the claim and its status: `[C1: Medium]`. If the rules page says to mark the claim "Look here", write `[C2: Low, look here]`. Number the claims in the order of their first marks.
+A mark holds the number of the claim and its status: `[C3: Judgment]`. If the rules page says to mark the claim "Look here", write `[C2: Low, look here]`. Number the claims in the order of their first marks.
 
 Never deliver a mark without its entry, because the reason stands there.
 
@@ -68,11 +68,11 @@ Put it at the very end, after a blank line, in this form. Indent the inner lines
 ```markdown
 ## Claims and evidence
 
-3 of 4 claims rated on 2026-05-11. 1 needs a look: C2. The agent that wrote this document also rated it, so a check with --fresh would be more independent.
+3 of 4 claims rated on 2026-05-11. 2 need a look: C1 and C2. The agent that wrote this document also rated it, so a check with --fresh would be more independent.
 
 Each number matches a mark in the text. A status comes from the evidence examined, not from how sure the agent felt.
 
-- **C1 · Medium · observed · wider:** "The cover halves the pool's overnight cooling."
+- **C1 · LOOK HERE · Medium · observed · wider:** "The cover halves the pool's overnight cooling."
     - **Checked:** temps.csv shows half the cooling on six covered nights in October (counted 2026-05-11).
     - **Gap:** no winter night was measured.
     - **Safer wording:** "On six October nights, the cover halved the pool's overnight cooling."
@@ -81,6 +81,7 @@ Each number matches a mark in the text. A status comes from the evidence examine
     - **Checked:** order.pdf gives a price of 1,800 euros, and meter.csv shows 610 euros saved last winter (both read 2026-05-11).
     - **Gap:** the saving is about a third of the price.
     - **Safer wording:** "At last winter's saving, it pays for itself in about three winters."
+    - **Next:** do not count on one winter when you order.
 - **C3 · Judgment:** "We should order a second cover." The document compares no other option.
 
 Not rated in this pass (1): the age of the heater.
@@ -89,7 +90,7 @@ Not rated in this pass (1): the age of the heater.
 - **Summary line:** the claims rated and found, the date, and the numbers that need a look. Then say who rated the claims, and recommend `--fresh`, as "Who checks" asks.
 - **First line of an entry:** LOOK HERE, the basis and the gap word appear only where the rules page asks for them. Then give the claim in its exact words, without marks or footnote numbers. For a table cell or a code block, say where it stands and give the claim in plain words, without quotation marks.
 - **Checked:** what you opened, ran or counted, and the date. Add any evidence against the claim. If a source was unavailable or a check failed, name it and say why.
-- **Gap, Safer wording and Next:** what is missing, the narrowest wording that the evidence supports, and the cheapest step that could change the rating. Leave out a line that has nothing to say. Never move the safer wording into the document.
+- **Gap, Safer wording and Next:** what is missing, the narrowest wording that the evidence supports, and the cheapest step that could change the rating. Leave out a line that has nothing to say, but never Next beside LOOK HERE. Never move the safer wording into the document.
 - **Not rated in this pass:** the count, and each claim in a few words. Leave it out when you rated every claim.
 
 Write file paths relative to the document, never as full paths on this computer.

@@ -4,7 +4,7 @@ This project is building a plugin for Claude Code and Codex that shows how confi
 
 ## Where things are
 
-- `_local/` is private to this computer. Git ignores it and most searches skip it, so start at `_local/README.md`, which says what each folder holds.
+- `_local/` is private to this computer. Git ignores it and most searches skip it, so look there first. Its own README says what each folder holds.
 - A tracked file never cites a file inside `_local/`, because nobody else has that file. Naming the folder is fine.
 - Decisions are in `docs/internal/decisions/`. Read them before you change how the project is built, and add a record when you make such a change.
 - `CHANGELOG.md` lists what a user would notice. Add to its "Unreleased" section.

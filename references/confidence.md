@@ -101,7 +101,6 @@ Ground that nobody examined gives Medium. A specific sign that the unexamined pa
 | | Source unavailable | Check failed |
 |---|---|---|
 | What happened | The source is missing, private, behind a login, or not among the files given | A command errored, a file was corrupt, a search returned an error, or a tool timed out |
-| Who can fix it | The owner of the source | You, the checker |
 | Next step | Get the file or the access, or ask its owner | Run the check again, or run it another way |
 
 - Go by the cause. A command that fails because a file is missing means Source unavailable. If both happened, rule 2 comes first, and the reason names both.
@@ -155,7 +154,7 @@ Name the gap that decided the status. If two fit equally well, take the one high
 4. Some claims have a ceiling. Say so when no check available today could raise the status further.
 5. Put evidence against the claim in the reason, even when the status stays the same.
 6. If the wording goes beyond the evidence, offer the narrowest wording that the evidence supports.
-7. Mark a claim "Look here" when a decision depends on it and its status is Disproved, Low, Source unavailable or Check failed. A decision depends on a claim if the decision would change were the claim false.
+7. Mark a claim "Look here" when a decision depends on it and its status is Disproved, Low, Source unavailable or Check failed. Do the same for Medium when the decision turns on what its gap leaves open. Beside "Look here", say what to check before acting, or what not to rely on if no useful check is left. A decision depends on a claim if the decision would change were the claim false.
 
 ## The web
 
@@ -181,7 +180,7 @@ Paste this block into the brief when another agent checks a claim for you. It fi
 ```text
 Claim: the exact words
 Status: one of the eight, and the number of the rule, 1 to 7, that gave it
-Look here: yes or no, by the standing rule for it
+Look here: no, or yes with what the standing rule asks for
 Basis: observed, sourced, inferred, recalled or no basis
 Gap: one gap word, and what is missing
 Checked: what you opened, ran or counted, with its path, address or command, and the date
