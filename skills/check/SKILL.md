@@ -88,7 +88,7 @@ Reply in this form.
 2. LOOK HERE · Medium · sourced · single: "Loading bays cost less at night."
    Checked: a trade magazine says so (secondary, example.com/bays, read 2026-04-14). A search found nothing against it.
    Gap: no second source was found, and the city's own price list was not online.
-   Next: ask the city for its price list.
+   Next: ask the city for its price list, and wait for the answer before you rely on this claim.
 3. Source unavailable: "Last year's audit praised our drivers."
    Checked: the text names the audit report, which is not among the files.
    Next: ask the audit firm for the report.
