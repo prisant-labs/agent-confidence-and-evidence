@@ -205,7 +205,7 @@ The claims of one case are not independent, so these chances are only a guide. N
 
 ## Known gaps in the scripts
 
-**Unusual Markdown is still misread.** The last review showed forms that give a wrong label, pass a conflicting mark, fail a sound copy or lose a limit of a statement. Examples are `__High__`, a rating that a later line withdraws, and a line that begins with "C1". None of them stands in the 60 saved texts of the trials. Those come from a few made-up subjects, so this does not show that the forms are rare. How the test deals with them is not decided yet.
+**Unusual Markdown is still misread.** The last review showed forms that give a wrong label, pass a conflicting mark, fail a sound copy or lose a limit of a statement. Examples are `__High__`, a rating that a later line withdraws, and a line that begins with "C1". We searched 112 saved texts of the trials for seven such forms and found none. Those texts come from a few made-up subjects, so this does not show that the forms are rare. How the test deals with them is not decided yet.
 
 The review also found the gaps below, and they stay open for the first test. Most need a lost or damaged file, or two commands at the same time. Two habits of the operator cover most of them:
 
