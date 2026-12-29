@@ -1,6 +1,6 @@
 # The bars, and how the test is scored
 
-This is the protocol of the full test. It is set aside, because [the small test](small/bars.md) comes first. [Decision record 0004](../docs/internal/decisions/0004-test-with-fixed-bars-and-no-stop-rule.md) says why.
+This is the protocol of the full test. It is set aside, because [the small test](small/bars.md) comes first. [Decision record 0004](../docs/internal/decisions/0004-test-with-fixed-bars-and-no-stop-rule.md) says why bars are fixed.
 
 The maintainer freezes this page before any case is written, and nobody edits it later. No result stops the project by rule.
 

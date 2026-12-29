@@ -31,7 +31,7 @@ The cases are those of part 1 in [the case brief](../case-brief.md). Two authors
 These sections of the full page hold here, for part 1: "What the grader gets", "One mark for each claim in each run", "Attempts and lost slots", and "Neutral copies" with its clean sessions. Four things differ, and this page decides about them.
 
 1. **There is no vote.** An item scores yes when its one reply says yes.
-2. **An arm may lose one slot in all,** whether its run or one of its gradings is lost. If it loses more, everything stops, and no result is opened until the maintainer decides. A lost slot counts as the bad answer for the Statuses arm, and as the good answer for the Plain prompt.
+2. **An arm may lose one slot in all,** whether its run or one of its gradings is lost. If it loses more, everything stops, and no result is opened until the maintainer decides. A lost slot counts as the bad answer for the Statuses arm, and as the good answer for the Plain prompt. So one lost slot can miss a bar by itself: a case with four accurate claims then gives four that are marked down.
 3. **A person reads the statuses, and no script does.** The next section says how. If only a grading is lost, the reply is still there. So the maintainer reads it like the others, and a strong word in it counts.
 4. **The Codex sessions have a separate home folder,** both for the gradings and for the check of author A's cases. Without it, neither starts.
 

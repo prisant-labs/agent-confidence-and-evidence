@@ -40,7 +40,7 @@ The reader step, the test of starting, the control without levels, part 2 and th
 
 The chances assume independent claims. If both arms flag 3 defects in 4, a lead of 4 appears in about 12% of tests. If they flag 9 in 10 and 7 in 10, it appears in about 69%. If one wrong claim in 50 got Confirmed or High, 62% of tests would show none among the 24 defects.
 
-The last figure counts all bars together. With 9 in 10 against 7 in 10, `check` passes every bar in 49.45% of tests. With 3 in 4 for both arms, it passes in 6.21%. These are its assumptions:
+The last figure counts all bars together. With 9 in 10 against 7 in 10, `check` passes every bar in about half of all tests. With 3 in 4 for both arms, it passes in about 1 in 16. These are its assumptions:
 
 - Both arms approve 93% of the accurate claims, and mark down every other one.
 - A claim without evidence gets the right label in 97%, a strong word in 0.5%, and another wrong answer in 2.5%.

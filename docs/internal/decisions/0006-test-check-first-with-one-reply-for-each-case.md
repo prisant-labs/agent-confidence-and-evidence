@@ -41,6 +41,7 @@ Chosen option: "One reply for each case from `check` and from the plain prompt, 
 - Bad, because one unlucky reply counts for more. If both arms are equal, a lead of 4 appears by chance in about 12% of tests, and in about 8% with a vote of three.
 - Bad, because a `check` that is really better can still miss a bar. The page gives the chances.
 - Bad, because the maintainer made the plugin and also reads its statuses.
+- Bad, because the timed step is gone in which the maintainer uses six replies as a reader. So no person shows whether a reply is quick to use.
 
 ### Confirmation
 
