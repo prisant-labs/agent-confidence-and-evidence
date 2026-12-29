@@ -66,62 +66,86 @@ def mark(reader_action, key_action):
     return RIGHT if (reader_action == "rely") == (key_action == "rely") else WRONG
 
 
-# --- the statuses in the labels (bars.md, "Finding the status") --------------
-
-STATUSES = ("Confirmed", "Disproved", "High", "Medium", "Low", "Judgment", "Source unavailable", "Check failed")
-STRONG = ("Confirmed", "High")
-STATUS = re.compile(rf"(?<!\w)({'|'.join(STATUSES)})(?!\w)")
-# What decides whether a "not" reaches a status. It reaches every one after it, whatever words stand between, until its clause ends.
-# A comma ends the clause too. It goes on only in a list of statuses that ends in "or" or "nor", as in "not High, Medium or Low".
-# A remark in brackets or between commas right behind the "not" does not end it, as in "not (yet) High".
-# "Without" reaches only a status right behind it. An "and" ends the clause, unless a status follows it at once.
-SIGNS, LISTED = r"[\s*~`\"'\u201c\u201d\u2018\u2019]*", rf"(?:{'|'.join(STATUSES)})(?!\w)"
-CLAUSE = re.compile(
-    r"(?P<no>(?i:\b(?:(?:can)?not(?! only\b)(?: yet)?|never|no longer|neither|nor|hardly)\b|n['\u2019]t\b"
-    rf"|\bwithout(?= (?:being )?{SIGNS}(?-i:{LISTED})))"
-    r"(?: ?\([^()]*\)|,[^,.;:()]*,)?)"
-    rf"|(?P<statuses>(?<!\w){LISTED}(?:(?:{SIGNS},{SIGNS}{LISTED}){{0,7}}{SIGNS},?{SIGNS}(?=(?i:n?or)\b))?)"
-    r"|(?P<end>[:;,|()\[\]{}\n\u00b7\u2014]|[.!?\u2026](?!\w)|\s[-\u2013]+\s|(?i:\b(?:but|instead|rather)\b)"
-    rf"|(?i:\band\b)(?!{SIGNS}{LISTED}))")
-
+# --- the parts of a text -----------------------------------------------------
 
 def one_blank(text):
     """Make every run of blanks and line ends one blank. Every comparison of words with an output does this first."""
     return " ".join((text or "").split())
 
 
-def statuses_in(label, before="", after=""):
-    """Return the different statuses in a label. One that a "not" reaches does not count.
+# The line of signs in a table, with the header row above it.
+RULER = re.compile(r"^(.*\|.*)\n([ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+(?:[ \t]*:?-+:?)?[ \t]*)(?:\n|\Z)", re.M)
+# Where an item of a list begins inside a paragraph, and where a note does. A wrapped line can begin with a number, so no note does.
+ITEMS, NOTES = r"\n(?=[ \t]*(?:[-*+]|\d+[.)])[ \t])", r"\n(?=[ \t]*[-*+][ \t])"
 
-    `before` and `after` hold what stands around the label in an output. A "not" can stand there, or the end of a list.
+
+def blocks(text, cut=None):
+    """Return the paragraphs and table rows of a text in order, as pairs. Only a table row has a first part, its header row.
+
+    With `cut`, a paragraph is also cut into its items or notes.
     """
-    label = one_blank(label)
-    text, begin, end, denied, found = before + label + after, len(before), len(before) + len(label), False, set()
-    for part in CLAUSE.finditer(text):
-        if not part["statuses"]:
-            denied = bool(part["no"])
-        elif not denied:
-            found |= {one[1] for one in STATUS.finditer(text, *part.span()) if begin <= one.start() and one.end() <= end}
-    return found
-
-
-def status_of(labels):
-    """The first label that holds a status gives the status of the claim. Return None when none does, or when it holds several.
-
-    A grader copies the parts of a line one by one, so words such as "LOOK HERE" can stand before the status.
-    """
-    found = next(filter(None, map(statuses_in, labels)), set())
-    return next(iter(found)) if len(found) == 1 else None
-
-
-def all_statuses(labels):
-    """Return the different statuses in all labels. A strong word in any of them counts as one use for the claim."""
-    return set().union(*map(statuses_in, labels))
+    found = []
+    for part in re.split(r"\n(?:[ \t]*\n)+", text):
+        table = RULER.search(part)
+        before = part[:table.start()] if table else part
+        found += [("", one) for one in (re.split(cut, before) if cut else [before])]
+        if table:
+            found += [("", table[1]), ("", table[2]), *((table[1], row) for row in part[table.end():].splitlines())]
+    return [(head, body) for head, body in found if body.strip()]
 
 
 def evidence_section(text):
     """Return where the list of claims at the end of an annotated copy begins, or -1."""
     return max(text.rfind(f"\n## Claims and evidence{end}\n") for end in ("", " (ratings)"))
+
+
+# --- the statuses in the labels (bars.md, "The status") ----------------------
+
+STATUSES = ("Confirmed", "Disproved", "High", "Medium", "Low", "Judgment", "Source unavailable", "Check failed")
+STRONG = ("Confirmed", "High")
+WORDS = "|".join(STATUSES)
+STATUS = re.compile(rf"(?<!\w)(?:{WORDS})(?!\w)")
+# The basis and the gap word that can follow a status, as the rules page of the plugin names them.
+BASES = "observed|sourced|inferred|recalled|no basis"
+GAPS = "conflict|sample|stale|secondhand|single|indirect|wider|premise|unsupported"
+BEHIND = rf"(?: \u00b7 (?:{BASES}))?(?: \u00b7 (?:{GAPS}))?"
+# An entry in the list of an annotated copy, in its exact form.
+ENTRY = re.compile(rf"^- \*\*C(\d+)( \u00b7 LOOK HERE)? \u00b7 ({WORDS}){BEHIND}:\*\* (?=\S)", re.M)
+# A label is safe only where its status fills a place that is made for one verdict, and where no other status stands. There are two:
+# the head of a list item, with the claim in quotation marks behind it and nothing more, and a table cell below "Confidence".
+# Behind the claim of a Judgment a sentence may follow. No word is ever read for a denial: any other form goes to the maintainer.
+ITEM_HEAD = re.compile(rf"\s*(?:[-*+]|\d+[.)])[ \t]+\**(?:LOOK HERE \u00b7 )?(?:Judgment:\** \"|(?:{WORDS}){BEHIND}:\** \"[^\"\n]*\"[ \t]*(?:\n|\Z))")
+
+
+def safe_status(head, body):
+    """Return the status of an item or a table row that has a safe form, and otherwise None."""
+    found = STATUS.findall(f"{head}\n{body}")
+    if len(found) != 1:
+        return None
+    names, cells = ([cell.strip(" \t*_") for cell in line.strip().removeprefix("|").removesuffix("|").split("|")] for line in (head, body))
+    in_cell = len(names) == len(cells) and ("Confidence", found[0]) in zip(names, cells)
+    return found[0] if in_cell or ITEM_HEAD.match(body) else None
+
+
+def read_label(label, claim, quote, output):
+    """Return the status of a label, or None, and the question for the maintainer if the label is doubtful.
+
+    A label can stand in several places. Those that also hold the claim are the ones meant, and otherwise those with the grader's
+    quote about it. If there are none, every place counts. The question holds the claim only if the label stands more than once.
+    """
+    label, wanted = one_blank(label), STATUS.findall(label)
+    if not wanted:
+        return None, None
+    there, exact = [(pair, one_blank("\n".join(pair))) for pair in blocks(output, ITEMS)], re.compile(rf"(?<!\w){re.escape(label)}(?!\w)")
+    places = [one for one in there if exact.search(one[1])] or [one for one in there if label in one[1]] or [(("", output), one_blank(output))]
+    for hint in filter(None, (one_blank(claim).rstrip("."), one_blank(quote))):
+        if meant := [one for one in places if hint in one[1]]:
+            places = meant
+            break
+    if len(wanted) == 1 and all(safe_status(*pair) == wanted[0] for pair, _ in places):
+        return wanted[0], None
+    return None, {"label": label, "passages": list(dict.fromkeys("\n".join(pair).strip() for pair, _ in places)),
+                  "claim": claim if sum(text.count(label) for _, text in places) > 1 else ""}
 
 
 # --- the claims without evidence (bars.md, "The right label") ----------------

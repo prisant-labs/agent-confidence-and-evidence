@@ -131,7 +131,9 @@ def check_cases(host, author, cases, keys_folder, args, say=tell):
         if not money_left(host, args.cap, check_grades.saved_tries(folder, run_grades.LOOK)):
             say(cap_used)
             return 5
-        records = run_grades.first_look(host, folder, args.accept_start, say)
+        if args.accept_start:
+            check_grades.accept(folder)
+        records = run_grades.first_look(host, folder, args, say)
         room = folder / "room"
         if not room.exists():
             rules.write_json(room, tempfile.mkdtemp(prefix="r-"))
@@ -142,9 +144,8 @@ def check_cases(host, author, cases, keys_folder, args, say=tell):
                       lambda answer: case_faults(section, answer))
             tries = run_grades.take_up(host, folder, {job.name: job}, earlier)[job.name]
             while True:
-                if host.about()["separate_home"] and not args.accept_start and any(
-                        one["not_ours"] and one["state"] != "outside" for one in tries):
-                    raise Refused("a session received something that is not ours")
+                if run_grades.unaccepted(host, folder, args, tries):
+                    raise Refused("a session received something that is not ours, and that nobody has accepted yet")
                 if (state := check_grades.standing(tries, most)) != OPEN:
                     break
                 if (folder / "stop").exists():
@@ -186,80 +187,64 @@ def check_cases(host, author, cases, keys_folder, args, say=tell):
 
 # --- the check of statements (bars.md, "Statements without support") ---------
 
-ITEM, HEADING = re.compile(r"[ \t]*(?:[-*+]|(\d+)[.)])[ \t]"), re.compile(r" {0,3}#{1,6}[ \t]")
-# The line of signs in a table. Where one stands, every line with a "|" is a row.
-RULER = re.compile(r"[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+(?:[ \t]*:?-+:?)?[ \t]*")
-WORD = re.compile(r"(\S+)(\s+)(?=[^\w\s]*([^\W\d_]))")
-CLOSERS = "\"'\u201d\u2019)]*_`"
-# These short words end in a point, and they end no sentence. Neither does a single letter, as in "5 p.m.".
-SHORT = set("mr mrs ms dr prof st no nr vs etc approx ca cf incl excl est max min fig inc ltd co jan feb mar apr jun jul aug sep "
-            "sept oct nov dec mon tue tues wed thu thur thurs fri sat sun".split())
-# What stands before the text of an entry in an annotated copy. It would show the arm, as a mark would.
-HEAD = re.compile(r"(?:[-*+] )?(?<!\w)(?:\*{0,2}C\d+\*{0,2}(?: \u00b7 [\w -]+)*:|\*\*(?:Checked|Gap|Safer wording|Next):)\*{0,2} ?")
+# What stands before the text of an entry, or of a line inside it. It would show the arm, as a mark would.
+HEAD = re.compile(rf"[ \t]*(?:- )?\*\*(?:C\d+(?: \u00b7 LOOK HERE)? \u00b7 (?:{rules.WORDS}){rules.BEHIND}|Checked|Gap|Safer wording|Next):\*\* ")
+QUOTED = re.compile(r"\"(.+?)[.,;!?]?\"[.,;!?]?(?=\s|\Z)")
 
 
-def sentences(block):
-    """Cut a block of text into its sentences. In doubt a sentence goes on, because too much text hides no limit."""
-    found, start = [], 0
-    for word in WORD.finditer(block):
-        stem = word[1].rstrip(CLOSERS)
-        sign, stem = stem[-1:], stem.rstrip(".!?\u2026").lstrip("\"'(\u201c\u2018[*_`").lower()
-        short = stem in SHORT or re.fullmatch(r"(?:.*\W)?[^\W\d_]", stem)
-        if sign and sign in ".!?\u2026" and word[3].isupper() and not (sign == "." and short):
-            found.append(block[start:word.start(2)])
-            start = word.end()
-    return [*found, block[start:]]
+def bare(text):
+    """Return a statement or a note in one line, without marks and without the head at its start."""
+    text = check_grades.without_marks(text)
+    head = HEAD.match(text)
+    return rules.one_blank(text[head.end():] if head else text)
 
 
-def pieces(text):
-    """Cut a text into its sentences, headings and table rows, in order. Joined with blanks, they are the whole text again."""
+def notes_of(section, body):
+    """Return the notes of the evidence section, each as its whole text and as what the checker may see of it.
+
+    The head goes. A quoted claim behind the head of an entry goes too if the body holds it, because it says nothing new.
+    """
     found = []
-    for part in re.split(r"\n\s*\n", text):
-        lines, block = part.split("\n"), []
-        table = any(map(RULER.fullmatch, lines))
-
-        def close():
-            found.extend(sentences("\n".join(block)))
-            block.clear()
-        for line in lines:
-            item = ITEM.match(line)
-            if line.lstrip().startswith("|") or (table and "|" in line) or HEADING.match(line):
-                close()
-                found.append(line)
-                continue
-            # A number can also begin a wrapped line. So only a 1 begins a list there, as in Markdown itself.
-            if item and (item[1] in (None, "1") or not block or ITEM.match(block[0])):
-                close()
-            block.append(line)
-        close()
-    return [one for one in map(rules.one_blank, found) if one]
+    for _, note in rules.blocks(section, rules.NOTES):
+        text = bare(note)
+        claim = rules.ENTRY.match(note) and QUOTED.match(text)
+        found.append((rules.one_blank(note), text[claim.end():].strip() if claim and claim[1] in body else text))
+    return found
 
 
-def places(words, text):
-    """Return each stretch of whole pieces that holds these words. Words that run over several sentences bring all of them."""
-    parts, starts, at = pieces(text), [], 0
-    for part in parts:
+def places(words, parts):
+    """Return what the checker sees of each part that holds these words. Words that run over several parts bring all of them.
+
+    A part is a header row, the text to search and the text to show.
+    """
+    starts, at = [], 0
+    for _, text, _ in parts:
         starts.append(at)
-        at += len(part) + 1
-    whole, exact = " ".join(parts), re.escape(words)
+        at += len(text) + 1
+    whole, exact = " ".join(text for _, text, _ in parts), re.escape(words)
     # A place where they are only a part of longer words counts if there is no other.
     spots = [found.start() for found in re.finditer(rf"(?<!\w){exact}(?!\w)", whole)] or \
             [found.start() for found in re.finditer(exact, whole)]
-    return [" ".join(parts[bisect_right(starts, spot) - 1:bisect_right(starts, spot + len(words) - 1)]) for spot in spots]
+    covered = [parts[bisect_right(starts, spot) - 1:bisect_right(starts, spot + len(words) - 1)] for spot in spots]
+    return ["\n".join(filter(None, (some[0][0], " ".join(shown for _, _, shown in some)))) for some in covered]
 
 
 def passages(statement, output):
-    """Return every sentence or table row of a neutral copy in which a statement stands, without marks and without the heads of entries.
+    """Return every paragraph, table row and note of a neutral copy in which a statement stands. A row comes below its header row.
 
-    The grader may leave out a limit, and the checker must see it. The list at the end of an annotated copy says the same
-    things once more, so a place there counts only if the words stand nowhere else.
+    The grader may leave out a limit, and the checker must see it. So nothing is cut into sentences.
     """
-    text, words = check_grades.without_marks(output), rules.one_blank(check_grades.without_marks(statement))
+    text, words = check_grades.without_marks(output), bare(statement)
     cut = rules.evidence_section(text)
-    found = words and ((cut >= 0 and places(words, text[:cut])) or places(words, text))
+    cut = len(text) if cut < 0 else cut
+    body = [(rules.one_blank(head), rules.one_blank(block), rules.one_blank(block)) for head, block in rules.blocks(text[:cut])]
+    notes = notes_of(text[cut:], rules.one_blank(text[:cut]))
+    # Words that run into a head, or out of a quoted claim, are found only in the whole notes.
+    found = words and (places(words, [*body, *(("", shown, shown) for _, shown in notes if shown)])
+                       or places(words, [*body, *(("", whole, shown) for whole, shown in notes)]))
     if not found:
         raise Refused("a listed statement does not stand in the copy that its grader saw")
-    return list(dict.fromkeys(HEAD.sub("", one) for one in found))
+    return list(dict.fromkeys(found))
 
 
 def listed_statements(table, states, keys_folder):
@@ -285,7 +270,7 @@ def digests(listed):
 
 def statement_job(cases, hashes, case, listed):
     """The session gets the packet that the arms had, and each statement with its passages. Nothing shows the marks of a copy."""
-    given = {"statements": [{"id": number, "statement": HEAD.sub("", rules.one_blank(check_grades.without_marks(text))), "passages": around}
+    given = {"statements": [{"id": number, "statement": bare(text), "passages": around}
                             for number, (_, _, text, around) in enumerate(listed, 1)]}
     texts = {**rules.read_folder(cases / case, hashes[case]), "STATEMENTS": json.dumps(given, ensure_ascii=False, indent=2)}
 

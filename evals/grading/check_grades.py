@@ -68,16 +68,6 @@ def quoted(words, output, may_be_empty, most=QUOTE_WORDS):
     return None
 
 
-def clipped(label, output):
-    """Say whether a label holds a status that the output gives nowhere in this way, as in "High" from "Not High"."""
-    alone = rules.statuses_in(label)
-    # Each paragraph stays apart, because a "not" does not reach into the next one.
-    output = "\n".join(map(rules.one_blank, re.split(r"\n\s*\n", output or "")))
-    places = re.finditer(rf"(?<!\w){r'\s+'.join(map(re.escape, (label or '').split()))}(?!\w)", output)
-    return bool(alone) and not any(rules.statuses_in(label, output[:place.start()].rpartition("\n")[2],
-                                                     output[place.end():].partition("\n")[0]) == alone for place in places)
-
-
 # A mark can stand inside a sentence, also over the end of a line. It is no word of the statement, so it goes before the two are compared.
 MARK = re.compile(r"\s?\[C\d+:[^\]\n]*(?:\n[^\]\n]*)?\]")
 
@@ -109,7 +99,6 @@ def faults(step, given, output, answer):
             for label in entry["labels"]:
                 fault = quoted(label, output, False)
                 need(fault and fault.replace("quote", "label"), "claim", entry["id"])
-                need(clipped(label, output) and "the label leaves out a word that changes it", "claim", entry["id"])
     elif step == "B":
         ids(answer["problems"], [problem["id"] for problem in given["problems"]])
         for entry in answer["problems"]:
@@ -224,20 +213,35 @@ def saw_more(record):
     return record["state"] != "outside" and bool(record.get("not_ours"))
 
 
+def names_in_view(records):
+    """Return what these sessions had in view that is not ours, by name."""
+    return {name for record in records if saw_more(record) for name in record["not_ours"]}
+
+
 def not_ours(saved):
     """Return the hash of every record in a folder of answers whose session had something in view that is not ours."""
     return {name: sha256(data) for name, data in judged_files(saved).items() if saw_more(json.loads(data))}
 
 
 def accept(saved):
-    """Save the maintainer's yes to such sessions, for exactly the records that are there now."""
-    rules.write_json(saved / ACCEPTED, {"records": not_ours(saved)})
+    """Save the maintainer's yes for exactly the records that are there now, and what they and the first looks had in view."""
+    records = [rules.read_json(path) for path in saved.glob(f"*{RECORD}") if SAVED.fullmatch(path.name)]
+    rules.write_json(saved / ACCEPTED, {"records": not_ours(saved), "seen": sorted(names_in_view(records))})
+
+
+def accepted(saved):
+    return rules.read_json(saved / ACCEPTED) if (saved / ACCEPTED).exists() else {"records": {}, "seen": []}
+
+
+def without_yes(saved):
+    """Count the records of such sessions that no yes covers. A record that changed needs a new one."""
+    yes = accepted(saved)["records"]
+    return sum(yes.get(name) != found for name, found in not_ours(saved).items())
 
 
 def check_accepted(saved):
-    """Refuse the answers of such sessions until the maintainer has accepted each one. A record that changed needs a new yes."""
-    yes = rules.read_json(saved / ACCEPTED)["records"] if (saved / ACCEPTED).exists() else {}
-    left = sum(yes.get(name) != found for name, found in not_ours(saved).items())
+    """Refuse the answers of such sessions until the maintainer has accepted each one."""
+    left = without_yes(saved)
     if left:
         raise Refused(f"{left} of the answers in the folder {saved.name} came from sessions that had something in view that is not ours. "
                       "The maintainer can accept them: the command that made them, once more, with --accept-start")
@@ -305,7 +309,7 @@ def clear(keys_folder, out, allow_lost=None, judging=None, yes=False):
 
     It also asks for the maintainer's yes to sessions that had something else in view. A command that judges names its
     own folder of answers with `judging`, because it stops by itself, and because the `yes` is given through it. That yes
-    is saved before the other folders are looked at. Otherwise two folders could wait for each other.
+    covers what is there now, and no later answer. It is saved before the other folders are looked at. Otherwise two folders could wait for each other.
     """
     allowed = check_lost(lost_everywhere(keys_folder, out), allow_lost)
     own = Path(keys_folder).resolve() / judging if judging else None

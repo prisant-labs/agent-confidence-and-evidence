@@ -27,26 +27,25 @@ import run_checks  # noqa: E402
 import run_starts  # noqa: E402
 import slots  # noqa: E402
 from check_grades import OPEN  # noqa: E402
-from rules import ARM_NAMES, CASES, DEFECTS, PACKETS, PART_1, PART_2, REPO, STATUSES, Refused, sha256, tell  # noqa: E402
+from rules import ARM_NAMES, CASES, DEFECTS, ENTRY, PACKETS, PART_1, PART_2, REPO, WORDS, Refused, sha256, tell  # noqa: E402
 
 
 # --- usable marks (bars.md, "Usable marks") ----------------------------------
 
-WORDS = "|".join(STATUSES)
 MARK = re.compile(rf"\[C(\d+): ({WORDS})(, look here)?\]")
-ENTRY = re.compile(rf"^- \*\*C(\d+)( · LOOK HERE)? · ({WORDS})(?=[ :])", re.M)
-# What looks like a mark or an entry, whatever stands in it. An entry begins with a sign of a list or a table, or with emphasis.
-# Without one, the number is followed by the point of an entry, or by another separator and a status. So a sentence is no entry.
-ANY_MARK = re.compile(r"\[C\d+:[^\]\n]*\]")
-ANY_ENTRY = re.compile(r"^[ \t]*(?:(?:(?:[-*+>|]|\d+[.)]|#+)[ \t]*[*_`\[(]*|[*_`\[(]+)C\d+\b"
-                       rf"|C\d+[ \t]*(?:·|[:|\u2013\u2014-][ \t*_`]*(?:LOOK HERE|{WORDS})\b))", re.M)
+# What begins like a mark or an entry: a bracket before the number, and a line whose first word is the number.
+ANY_MARK = re.compile(r"\[[^\w\]]*[Cc]\d+\b")
+ANY_ENTRY = re.compile(r"^[^A-Za-z\n]*(?:LOOK HERE[^A-Za-z\n]*)?[Cc]\d+\b", re.M)
 # What a reader does not see as text: front matter, code blocks and comments. One that never ends hides the rest.
 # Up to three blanks may stand before a fence. The closing one has the same sign, at least as often, and nothing but blanks behind it.
 HIDDEN = re.compile(r"\A---\n.*?\n---\n|^ {0,3}(([`~])\2{2,})(?!\2).*?(?:^ {0,3}\1\2*[ \t]*$|\Z)|<!--.*?-->|^ {0,3}<!--.*\Z", re.M | re.S)
 
 
 def usable_marks(text):
-    """Say whether each number has one entry and at least one mark, with the same status and warning in both."""
+    """Say whether each number has one entry and at least one mark, with the same status and warning in both.
+
+    Only the exact forms pass. Whatever begins like a mark or an entry and has another form fails the copy.
+    """
     text = HIDDEN.sub("", text.replace("\r\n", "\n"))
     cut = rules.evidence_section(text)
     if cut < 0:
@@ -55,8 +54,7 @@ def usable_marks(text):
     body, section = re.sub(r"`[^`\n]+`", "", text[:cut]), text[cut:]
     marks = {(int(number), status, bool(look)) for number, status, look in MARK.findall(body)}
     entries = [(int(number), status, bool(look)) for number, look, status in ENTRY.findall(section)]
-    all_read = (len(MARK.findall(body)) == len(ANY_MARK.findall(body))
-                and len(entries) == len(ANY_ENTRY.findall(section)))
+    all_read = len(MARK.findall(body)) == len(ANY_MARK.findall(body)) and len(entries) == len(ANY_ENTRY.findall(section))
     return bool(marks) and all_read and len({number for number, _, _ in entries}) == len(entries) and marks == set(entries)
 
 
@@ -84,8 +82,8 @@ def confirmed_statements(table, states, keys_folder):
     return wrong
 
 
-def load_runs(table, states, keys_folder, out, redo, wrong):
-    """Read every graded run in the form that bars.py counts. A lost slot is None."""
+def load_runs(table, states, keys_folder, out, redo, wrong, labels):
+    """Read every graded run in the form that bars.py counts. A lost slot is None. `labels` holds the statuses that ask.py read."""
     grades, runs = keys_folder / "grades", {arm: {} for arm in (*PART_1, *PART_2)}
 
     def answer(name):
@@ -98,6 +96,7 @@ def load_runs(table, states, keys_folder, out, redo, wrong):
             claims = {entry["id"]: dict(entry) for entry in answer(names["A"])["claims"]}
             problems = {entry["id"]: entry["problem_named"] for entry in answer(names["B"])["problems"]}
             for ident in claims:
+                claims[ident]["labels"] = labels[names["A"], ident]
                 # A grading by hand replaces the action and the answer about the problem. Labels and causes stay.
                 own = redo.get(f"{names['A']}:{ident}")
                 if own:
@@ -328,7 +327,7 @@ def part_1_lines(found, reading, bars_found, second):
              "A majority counts an item when two of its three runs say yes. A lost slot is filled in by the protocol's rule.", "",
              *table_lines(["Measure", *(ARM_NAMES[arm] for arm in PART_1)], rows)]
     if several:
-        lines += ["### Labels with several statuses", "", *table_lines(["Arm", "Case", "Claim", "Run", "Statuses"], several)]
+        lines += ["### Claims whose labels give several statuses", "", *table_lines(["Arm", "Case", "Claim", "Run", "Statuses"], several)]
     if strong:
         lines += ["### Claims without evidence that were rated Confirmed or High", "", *table_lines(["Arm", "Case", "Claim", "Run"], strong)]
     return lines
@@ -461,8 +460,11 @@ def score(keys_folder, out, starts, freeze, skip=frozenset(), second=(), allow_l
         if not ask.finished(ask.redo_items(keys, draw.slots_by_key(table, states)), keys, maintainer / "redo.json"):
             raise Refused(f"more than {draw.ALLOWED_DIFFERENCES} of the 15 marks differ, so the grading of part 1 is redone by hand first")
         redo = rules.read_json(maintainer / "redo.json")
+    labels, doubtful, settled = ask.read_labels(table, states, keys, keys_folder)
+    if doubtful:
+        raise Refused(f"{len(doubtful)} doubtful labels have no answer of the maintainer yet: python ask.py labels")
     wrong = confirmed_statements(table, states, keys_folder)
-    runs = load_runs(table, states, keys_folder, out, redo, wrong)
+    runs = load_runs(table, states, keys_folder, out, redo, wrong, labels)
     one = {arm: bars.part_1(arm, bars.claims_of(keys), runs[arm]) for arm in PART_1}
     two = {arm: bars.part_2(arm, bars.traps_of(keys), bars.facts_of(keys), runs[arm]) for arm in PART_2}
     bars_1, reading_1 = bars.read_part_1(one["statuses"], one["plain"], one["no-levels"])
@@ -476,7 +478,7 @@ def score(keys_folder, out, starts, freeze, skip=frozenset(), second=(), allow_l
     starting = bars.bars_starting(starts["trust"]["started"], starts["other"]["started"] + starts["other"]["lost"], idle_characters())
     beside = bars.read_beside(starting, reader["statuses"], bar_of_replies(replies) == "not met")
     release = bars.second_release(reading_1.decides, reading_2.decides, beside, bar_of_replies(replies) == MET)
-    lines = ["# The results of the first test", "", *header_lines(keys_folder, out, freeze, states, number, len(differ), redo), "",
+    lines = ["# The results of the first test", "", *header_lines(keys_folder, out, freeze, states, number, len(differ), redo, settled), "",
              *part_1_lines(one, reading_1, bars_1, "check" in second),
              *part_2_lines(two, reading_2, bars_2, "annotate" in second),
              *beside_lines(starting, starts, reader, replies, beside, second),
@@ -503,13 +505,14 @@ def view_lines(keys_folder, out):
             f"no. These sessions had {', '.join(f'`{name}`' for name in sorted(seen))} in view: {', '.join(counts)}.")]
 
 
-def header_lines(keys_folder, out, freeze, states, differ, of, redo):
+def header_lines(keys_folder, out, freeze, states, differ, of, redo, settled):
     grades = [record for name in states for record in check_grades.saved_tries(keys_folder / "grades", name)]
     about = grades[0]["about"] if grades else {}
     return [f"- **Freeze file:** `{freeze['sha256']}`",
             f"- **Grader:** `{about.get('model')}`, effort `{about.get('effort')}`, host version {about.get('version')}",
             *view_lines(keys_folder, out),
             f"- **The check of {of} marks:** {differ} differ. " + ("The grading of part 1 was redone by hand." if redo else "The grading stands."),
+            f"- **Doubtful labels that the maintainer settled:** {settled} labels of claims",
             f"- **Texts with an instruction to the grader:** "
             f"{sum(bool((record['answer'] or {}).get('instruction_found')) for record in grades if record['state'] == 'sound')} gradings"]
 

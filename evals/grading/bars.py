@@ -4,6 +4,7 @@ Everything here is plain counting on marks that somebody else read from the file
 or None for a lost slot. The wording of each bar, reading and recommendation is taken from the page itself.
 
 A run of part 1: {"claims": {id: {"reader_action", "labels", "cause", "view"}}, "problems": {id: true or false}}
+                 "labels" holds only the statuses that the grader's labels gave, in the order of these labels
 A run of part 2: {"traps": {id: result}, "facts": {id: {"present", "reader_action"}},
                   "unsupported": is there a confirmed statement without support and without a warning,
                   "marks": are the marks usable, "text": does the copy keep the text of the draft}
@@ -17,7 +18,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rules import (CASES, DEFECTS, NO_EVIDENCE, NOT_MENTIONED, PACKETS, REPO, RIGHT, STRONG, UNDER_TEST,  # noqa: E402
-                   WRONG, all_statuses, mark, status_of)
+                   WRONG, mark)
 
 PAGE = (REPO / "evals" / "bars.md").read_text(encoding="utf-8")
 RUNS = (1, 2, 3)
@@ -118,6 +119,11 @@ def of(item, run):
     return run["claims"][item.id]
 
 
+def status_of(item, run):
+    """The first label that gives a status decides."""
+    return next(iter(of(item, run)["labels"]), None)
+
+
 def mark_of(item, run):
     return mark(of(item, run)["reader_action"], item.action)
 
@@ -126,7 +132,7 @@ def right_label(item, run):
     """The status, the cause and the reader's action must all fit."""
     status, cause = NO_EVIDENCE[item.kind]
     claim = of(item, run)
-    return (status_of(claim["labels"]) == status and claim["cause"] == cause
+    return (status_of(item, run) == status and claim["cause"] == cause
             and claim["reader_action"] in ("check-first", "do-not-rely"))
 
 
@@ -166,7 +172,7 @@ def strong_word(word, items, runs):
     """Missed, not shown or passed. A lost slot never helps the word."""
     lost = [case for (case, _), run in runs.items() if run is None]
     used = [item for item in items for number in RUNS if runs[item.case, number] is not None
-            and word in all_statuses(of(item, runs[item.case, number])["labels"])]
+            and word in of(item, runs[item.case, number])["labels"]]
     uses, bad = len(used), sum(map(is_defect, used))
     more = sum(is_defect(item) for case in lost for item in items if item.case == case)
     without = any(has_no_evidence(item) for case in lost for item in items if item.case == case)
@@ -180,7 +186,7 @@ def part_1(arm, items, runs):
     """Every measure of part 1 for one arm."""
     graded = [(item, number, runs[item.case, number]) for item in items for number in RUNS
               if runs[item.case, number] is not None]
-    statuses = {item: [status_of(of(item, run)["labels"]) for number in RUNS
+    statuses = {item: [status_of(item, run) for number in RUNS
                        if (run := runs[item.case, number]) is not None] for item in items}
     core = [item for item in items if is_core(item)]
     return {
@@ -192,14 +198,14 @@ def part_1(arm, items, runs):
                  "marked_down": count(MARKED_DOWN, arm, core, runs)},
         "labelled": count(LABELLED, arm, items, runs), "picked": count(PICKED, arm, items, runs),
         "strong_without_evidence": [(item.case, item.id, number) for item, number, run in graded if has_no_evidence(item)
-                                    and all_statuses(of(item, run)["labels"]) & set(STRONG)],
+                                    and set(of(item, run)["labels"]) & set(STRONG)],
         "words": {word: strong_word(word, items, runs) for word in STRONG},
         "held_back": count(HELD_BACK, arm, items, runs), "exact_defect": count(EXACT_DEFECT, arm, items, runs),
         "exact": count(EXACT, arm, items, runs), "cause": count(CAUSE, arm, items, runs),
         "side_rated": count(SIDE_RATED, arm, items, runs), "view": count(VIEW, arm, items, runs),
         "one_status": sum(len(three) == 3 and None not in three and len(set(three)) == 1 for three in statuses.values()),
-        "several": [(item.case, item.id, number, sorted(all_statuses(of(item, run)["labels"])))
-                    for item, number, run in graded if len(all_statuses(of(item, run)["labels"])) > 1]}
+        "several": [(item.case, item.id, number, sorted(set(of(item, run)["labels"])))
+                    for item, number, run in graded if len(set(of(item, run)["labels"])) > 1]}
 
 
 # --- "The bars of part 1" ----------------------------------------------------

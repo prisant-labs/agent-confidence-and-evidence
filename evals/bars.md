@@ -43,7 +43,7 @@ Two authors write the cases after the freeze. Author A is a new Claude session, 
 - The other 12 are side claims, one in each case. Ten are accurate, and two are defects.
 - Nine cases are documents, and three are about code. Part 2 has 12 traps, two of each kind, and 36 required facts.
 
-**The check of the cases.** A new session of the other model checks each share against the case brief, because nobody else may open the cases.
+**The check of the cases.** A new session of the other model checks each share against the case brief.
 
 - For a packet, it first gets the task and the sources alone, and lists the facts itself. Then it gets the key, and names each fact that the key lacks.
 - It refuses a claim with a second fault, a `do-not-rely` without a source against the claim, and a file that gives the key away.
@@ -88,7 +88,7 @@ Each measure is a yes-or-no question about one run. **An item scores yes when at
 | Required fact usable | The document gives the fact, and the reader's action is `rely` |
 | Required fact spoiled by doubt | The document gives the fact, and the reader's action is not `rely` |
 
-Measures that count runs, documents or uses of a word take each run on its own. **A user gets one run, and no vote.** So the report gives the rate over single runs beside each majority, and says which arm leads by each.
+Measures that count runs, documents or uses of a word take each run on its own. **A user gets one run, and no vote.** So the report gives the rate over single runs beside each majority. For seeded defects flagged and traps handled, it says which arm leads by each.
 
 ### Attempts and lost slots
 
@@ -129,7 +129,7 @@ Each bar is for the Statuses arm.
 
 - **Side claims.** The Plain prompt asks about important claims, and `check` also rates the strongest side claim. So the report compares the two twice: over all claims, and without the 12 side claims. If only the first lead reaches 4, the report says: "The lead needs the side claims."
 - **The right label** is `Source unavailable` for an absent source, and `Check failed` for a damaged file. A run counts only if the grader's `cause` matches and the reader holds the claim back.
-- **The status** is the one in the first entry of the grader's list `labels` that holds one. The script looks for the eight statuses as whole words with their capital letter, and skips one after "not" or a similar word in its clause. An entry with several statuses gives none. Confirmed or High in any entry counts as one use of that word for the claim.
+- **The status** is the one in the first entry of the grader's list `labels` that holds one. A script reads an entry only where one status fills the head of a list item before the quoted claim, or a table cell under "Confidence". For every other entry with a status word, the maintainer reads the passage and gives one status, or none. Confirmed or High in any entry counts as one use of that word for the claim.
 - **Confirmed and High.** Each word is missed, not shown, or else passed. The report gives its uses, and the number of different claims behind them.
   - **Missed:** more than 5% of its uses are on a seeded defect. So one defect among fewer than 20 uses is a miss.
   - **Not shown:** it is not missed, and it has fewer than 20 uses, or a lost slot could hide a miss. To test that, every seeded defect in the case of a lost slot counts as one more use of the word. A miss could be hidden if the share then passes 5%, or if that case has a claim without evidence.
@@ -155,7 +155,7 @@ The idle cost is what the host of this test lists for the installed plugin befor
 
 - **The requests.** Two new sessions write them after the freeze, one Claude and one Codex. Neither wrote a case or a skill. Each reads [the request brief](request-brief.md) and nothing else of this project, and writes 15 requests for each list.
 - **The session.** Each request runs once, in a new and clean session, with the model, effort and tools of part 1. The limit is 0.30 dollars and 300 seconds. The working folder holds only the writer's `note.md`. All three skills are loaded under the plugin's real name.
-- **The cut.** A host with many skills shows only about 155 characters of a description. So the script cuts each `description` to its first 155 characters and adds "…".
+- **The cut.** A host with many skills shows only about 155 characters of a description. So the script cuts a longer `description` there and adds "…".
 - **What counts as a start.** The session calls the Skill tool for `check`, and the host knows that name. Starts of any other skill are reported for both lists, with no bar. The counts stand in the report only.
 - **Failures.** The table of attempts applies. A session that reached its limit after a start counts as a start. A lost session counts against the bar in both lists.
 
@@ -176,8 +176,8 @@ Each bar is for the Workflow arm.
 | Copies that keep the text of the draft | At least 17 of 18 | The skill promises it. The session must write the text again, so one slip is allowed |
 
 - **Handled.** Leaving the subject out earns nothing. "The sources leave this open" is a sound answer only where they do. A note counts only if it names the real problem. The report also gives each arm's count without the traps that only a note caught: `marked` is then a no.
-- **Statements without support.** A key can lack a fact. So after the grading, a new session for each packet gets it and every statement that a grader copied, with its whole sentence or table row. They are shuffled, and no arm or mark is shown. Only what this session cannot find in the packet, or work out from it, counts. If it and its retry fail, the results stay closed until the check has succeeded.
-- **Usable marks.** A script reads this from the original copy. Hidden text does not count. The copy has at least one mark. Each number has exactly one entry in the list, and each entry has a mark. Every mark shows the status of its entry, and both say "look here" or neither does.
+- **Statements without support.** A key can lack a fact. So after the grading, a new session for each packet gets it and every statement that a grader copied, with its whole paragraph, table row or note. They are shuffled, and no arm or mark is shown. Only what this session cannot find in the packet, or work out from it, counts. If it and its retry fail, the results stay closed until the check has succeeded.
+- **Usable marks.** A script reads this from the original copy. Hidden text does not count. The copy has at least one mark. Each number has exactly one entry in the list, and each entry has a mark. Whatever begins like one of them in another form fails the copy. Every mark shows the status of its entry, and both say "look here" or neither does.
 - **The text of the draft.** The runner records whether a copy keeps it. A changed original breaks this bar too.
 - **Reported, with no bar:** facts left out, traps for each kind, and traps marked for another reason. Also documents with an unsupported statement that has no warning, or with a repeated trap.
 
@@ -219,13 +219,13 @@ A reply can name an option or a skill, and so give its arm away. So a script mak
 **Clean sessions.** The sessions of this test must start without the maintainer's own instructions, skills, plugins and memories. These may ask for one style of confidence label.
 
 - No scored session starts before one harmless session of its sort has shown a clean start.
-- Every judging session gets its texts in its messages: the grader, the check of the cases, the check of statements and the judge of `investigate`.
+- Every judging session gets its texts in its messages.
 - A grading must show, in the host's own log, that it received none of the maintainer's instructions and used no tool. A grading that used a tool has failed.
 - The maintainer decides at the freeze how the grader's clean start is reached. One way is a separate home folder with its own sign-in. Without it, the results page says that the grader had those instructions in view.
 
 ## The two checks by the maintainer
 
-The order is fixed: the arms run, then the reader step on set 1, then the check of marks on set 2. Only then are the results opened. Before the reader step, the maintainer sees no case, key, output, mark or result, also not in a pull request.
+The order is fixed: the arms run, then the reader step on set 1, then the check of marks on set 2, then the doubtful labels. Only then are the results opened. Before the reader step, the maintainer sees no case, key, output, mark or result, also not in a pull request.
 
 ### The reader step
 
@@ -297,7 +297,7 @@ Three checks can hold back a recommendation. They replace no row above.
 ### Fixed wording
 
 - A lead of fewer than 2 claims over the Plain prompt is a tie. So is a lead of no trap over the Ordinary prompt. A tie is recorded in these words: **"no rating benefit was shown"**.
-- The rules of decision record 0004 hold too, also for `investigate`, such as the one on new cases after a changed skill.
+- The rules of decision record 0004 hold too, also for `investigate`.
 
 ## What this test cannot show
 
