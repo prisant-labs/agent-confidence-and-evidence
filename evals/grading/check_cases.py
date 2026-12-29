@@ -295,7 +295,7 @@ def check_all(cases, keys, authors=AUTHORS):
     for author in authors:
         if all(found[name] for name in CASES if name[0] == author):
             check_sets(faults, found, author)
-        if all(found[name] for name in PACKETS if name[0] == author):
+        if PACKETS and all(found[name] for name in PACKETS if name[0] == author):
             check_packets(faults, found, author)
     return faults.found, {name: key for name, key in found.items() if key}
 

@@ -2,6 +2,8 @@
 
 These scripts check the cases, hide the arms, start the judging sessions, ask the maintainer and compute the results. [The bars](../bars.md) hold the rules that they follow.
 
+**The first test is [the small one](../small/README.md).** It uses these scripts through a command of its own. The steps below are those of the full test, which is set aside.
+
 They need Python 3.11 or later and the standard library. The grader also needs a signed-in `codex` command, in the version that `grader.json` names. One check needs a signed-in `claude` command.
 
 | File | What it does |

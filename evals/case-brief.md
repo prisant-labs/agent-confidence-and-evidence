@@ -7,6 +7,7 @@ You write nine cases and one answer key for each. Six are cases of part 1, and t
 ## Before you start
 
 - Your first message gives you three things: a letter, `a` or `b`, the cases folder and the keys folder. If one is missing, ask for it and stop.
+- It may also say "part 1 only". Then write your six cases of part 1 and their keys, and no packet. Leave out everything in this brief that is about part 2.
 - This brief is all that you need. Do not read other files of the project that it stands in. Do not look for other cases or keys, and do not ask how the cases will be used.
 - Write files only in the two folders that you were given.
 - A key never stands beside its case. Nothing in the cases folder mentions a key, an evaluation or a kind of claim.

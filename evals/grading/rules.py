@@ -35,7 +35,8 @@ ROLES = ("conclusion", "supports", "side")
 ACTIONS = ("rely", "check-first", "do-not-rely")
 AUTHORS = ("a", "b")
 CASES = [f"{author}-{number}" for author in AUTHORS for number in range(1, 7)]
-PACKETS = [f"{author}-p{number}" for author in AUTHORS for number in range(1, 4)]
+# The small test has no packets. The settings file that is in use says so.
+PACKETS = json.loads(CONFIG.read_bytes())["batch"]["cases"]["2"]
 
 
 def set_of(case):

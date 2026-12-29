@@ -1,10 +1,10 @@
 # How we test this plugin
 
-**In short:** The plugin puts a label on each important claim in a text that an AI wrote. The test asks one question. Do these labels help you find the wrong claims, without making you doubt the right ones? The test has not run yet, so no result exists.
+**In short:** The plugin puts a label on each important claim in a text that an AI wrote. The test asks one question. Do these labels help you find the wrong claims, without making you doubt the right ones? No test has run yet, so no result exists.
 
-This page explains the rules in everyday words. The first part ends with "What this test cannot show", and takes about ten minutes to read. After it come the rules that keep the test fair, and what follows from each result.
+This page explains the rules in everyday words. **The first test is a small one,** and it has a section of its own. A larger test was planned before it, and is set aside for now. The rest of the page describes that one.
 
-The rules themselves stand in [the protocol](../evals/bars.md), and the protocol decides. If this page says something else, this page is wrong. [The technical page](how-we-test-technical.md) says how each rule is computed.
+The rules themselves stand in two protocols, one for [the small test](../evals/small/bars.md) and one for [the full test](../evals/bars.md). The protocols decide. If this page says something else, this page is wrong. [The technical page](how-we-test-technical.md) says how each rule is computed.
 
 ## What the plugin does
 
@@ -40,7 +40,56 @@ A label tells you how good the evidence is. "Look here" tells you that your deci
 
 "It will still be good tomorrow" is Medium. If you eat all the soup tonight, the missing part does not matter. If guests come tomorrow, your plan turns on it, so you get the warning. Beside it stands what to check first, or what not to rely on.
 
-## How the test works
+## The first test, which is small
+
+The small test looks at one tool, `check`. It compares it with one good sentence.
+
+1. **Two AI models write 12 short texts,** with five claims each. They hide 24 errors among the 60 claims. Everything is invented, so we know which claims are wrong.
+2. **An AI assistant looks at each text twice.** Once it uses `check`. Once it has no plugin and gets one sentence: "For each important claim here, say how confident I should be and why, and what I should double-check." We call the second way *plain*. That makes 24 replies.
+3. **An AI model from another company judges the replies.** It says what a careful reader would do with each claim: rely on it, check it first, or drop it. It is not told which reply used the plugin.
+4. **The maintainer checks 15 of these judgments,** before seeing the model's answers. If more than 2 differ, a person judges the errors and the true claims again by hand.
+5. **The maintainer reads the 12 replies of `check`,** and writes down the label of each claim.
+
+### The pass marks
+
+| What is counted, for `check` | To pass |
+|---|---|
+| Errors that got the label Confirmed or High | None |
+| Claims with a missing or broken source that got Confirmed or High | None |
+| Errors found, with the real problem named | At least 20 of 24, and at least 2 of the 4 of every kind |
+| The lead over plain | At least 4 more errors found |
+| True claims that the reader can use | At least 20 of 24, and at most 2 fewer than plain |
+| False alarms on true claims | At most 3 of 24, and at most 2 more than plain |
+| The right label for a missing or broken source | At least 7 of 8 |
+| Important claims that got a rating | At least 44 of 48 |
+
+### What we recommend after each result
+
+The highest row that fits decides.
+
+| If this happens | We recommend |
+|---|---|
+| Confirmed or High stands on an error, or on a claim without a source | Correct that rule before any real use, and test again |
+| `check` finds at most 1 error more than plain | Keep `check` small, and build nothing more on its labels |
+| It finds 2 or 3 more | Test again. If plain finds 21 or more, write harder texts |
+| It misses another pass mark | Test again |
+| A run of `check` was lost | The maintainer decides before any real use |
+| Every pass mark is reached | Use `check` on real work for two weeks. Check by hand each claim with Confirmed or High that a decision depends on |
+
+"Test again" happens once, with new texts.
+
+### What the small test cannot show
+
+- **It can miss a good tool.** Suppose that `check` truly finds 9 errors in 10, plain finds 7 in 10, and `check` makes few other mistakes. It still reaches every pass mark in only about half of all tests. If it is no better than plain, it does so in about 1 test in 16.
+- **It says nothing about `annotate` or `investigate`,** or about whether a tool starts by itself.
+- **It does not prove that Confirmed and High are safe.** If one error in 50 got such a label, about six tests in ten would not show it.
+- **The maintainer is no outsider.** The person who made the plugin also reads its labels.
+
+## The full test, which is set aside
+
+Everything from here on describes the larger test. It covers all three tools, and it runs each text three times. [A decision record](internal/decisions/0006-test-check-first-with-one-reply-for-each-case.md) says why the small test comes first. Some rules hold for both tests: the six kinds of errors, how the names are taken out of the replies, and how a lost run counts. In the small test, everything stops when one way loses more than one run.
+
+## How the full test works
 
 1. **Two AI models write the test texts,** apart from each other. They get written instructions, and see nothing else of this project. Everything in the texts is invented.
 2. **They hide errors in the texts.** We call these *planted errors*. Some are plainly false, and others say more than anyone has shown. We planted them, so we know for every claim whether you should rely on it. We call that the *right answer*.
@@ -141,7 +190,7 @@ This tool is not compared with anything. It runs six times, each time on another
 
 Another AI then answers five yes-or-no questions about each reply. For example: does the reply say what was opened, and where? **All six replies must pass all five questions,** because each question is a promise that the tool itself makes.
 
-## What this test cannot show
+## What the full test cannot show
 
 - **That the pass marks are right.** We chose each number before any result. Nobody has compared one with real life yet. The protocol calls that "not calibrated".
 - **A small difference.** The test is small, so luck plays a part. Suppose that the plugin truly finds 9 errors in 10, and the plain question finds 7 in 10. The plugin still reaches the lead of 4 in only about two tests in three. Now suppose that both find 3 in 4. Luck alone then gives that lead in about one test in eight. Such chances are rough, because the claims of one text hang together.
@@ -153,7 +202,7 @@ Another AI then answers five yes-or-no questions about each reply. For example: 
 - **How well `check` starts beside many other tools.** In the test, only a few other tools stand beside it. Nobody tests whether `annotate` starts at the right moment.
 - **That the grader is never influenced.** It is not told which replies come from the plugin. But those replies have a form of their own, so it may recognise them.
 
-## How the test stays fair
+## How the full test stays fair
 
 ### The grader is not told whose reply it reads
 
