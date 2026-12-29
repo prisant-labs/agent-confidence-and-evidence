@@ -3,6 +3,7 @@
 One rule covers everything: what the judge does not understand keeps the run out of grading,
 and the reason is recorded.
 """
+import contextlib
 import json
 import os
 import re
@@ -40,7 +41,8 @@ def read_stream(raw):
     """Return the events, and what is wrong with the lines that hold them.
 
     A line that cannot be read leaves an empty event in its place. A last line without its end is kept
-    under CUT, where only read_cost() looks. So it can show a total, and it cannot end a session.
+    under CUT. Only read_cost() and _last_answers() look there. So it can show a total, or that the host knew
+    no such skill, and it cannot end a session.
     """
     lines = raw.split(b"\n")
     rest = lines.pop()
@@ -183,6 +185,19 @@ def _collect(event, want, calls, answers, denied):
     return faults
 
 
+def _last_answers(events, want, calls, answers):
+    """Return the answers in a last line without its end, to calls that have none yet.
+
+    They pass the same checks as any other answer. The caller keeps them apart, so that they change nothing else.
+    """
+    found = dict(answers)
+    for event in events:
+        if CUT in event:
+            with contextlib.suppress(*MISSHAPEN):
+                _collect(event[CUT], want, dict(calls), found, set())
+    return {ident: answer for ident, answer in found.items() if ident not in answers}
+
+
 def _returned_paths(value):
     """Yield the paths that a tool reported back."""
     if isinstance(value, list):
@@ -246,15 +261,15 @@ def review(events, broken, want, finished):
 
     A call of a skill is certain when everything up to it is in order, from the first event on. A result
     ends that, and so does a second first event. What breaks later cannot undo a call. Only the host's
-    answer that it knows no such skill can.
+    answer that it knows no such skill can, even if the stream stops right before the end of that line.
     """
     folders = Folders(want["work"], want["kit"])
     reasons, refused, skills, unknown, was_read = [], [], [], [], set()
     calls, answers, denied = {}, {}, set()
     # A stopped session often ends in half a line, so that alone gives no reason here. `broken` names it.
-    events = [event for event in events if CUT not in event]
-    in_order = bool(events) and _is_first(events[0])
-    for place, event in enumerate(events):
+    whole = [event for event in events if CUT not in event]
+    in_order = bool(whole) and _is_first(whole[0])
+    for place, event in enumerate(whole):
         known = len(calls)
         try:
             faults = _collect(event, want, calls, answers, denied)
@@ -265,6 +280,7 @@ def review(events, broken, want, finished):
         in_order = in_order and not faults and not ended
         skills += [(ident, str(given.get("skill"))) for ident, (name, given) in list(calls.items())[known:]
                    if in_order and name == "Skill" and isinstance(given, dict)]
+    late = _last_answers(events, want, calls, answers)
     for ident, (name, given) in calls.items():
         answer = answers.get(ident, {"error": False, "returned": None, "text": None, "not_run": False})
         if name not in want["tools"]:
@@ -277,7 +293,7 @@ def review(events, broken, want, finished):
             if name != "Skill":
                 continue
         try:
-            if name == "Skill" and _is_unknown(given["skill"], answer):
+            if name == "Skill" and _is_unknown(given["skill"], late.get(ident, answer)):
                 unknown.append((ident, str(given["skill"])))
                 continue
             paths = _check_call(name, given, answer["returned"], folders, want)
@@ -288,7 +304,7 @@ def review(events, broken, want, finished):
         except MISSHAPEN:
             reasons.append(f"a call that is not understood: {name}")
     if finished:
-        reasons += broken + _completion_faults(events, calls, answers, want)
+        reasons += broken + _completion_faults(whole, calls, answers, want)
         if want["kit"] and real(want["rules_page"]) not in was_read:
             reasons.append("the rules page was not read")
     return {"reasons": list(dict.fromkeys(reasons)), "refused": refused,

@@ -6,7 +6,9 @@ Exit code 0: an output for grading was saved. 1 or 2: nothing was run.
 """
 import argparse
 import contextlib
+import csv
 import hashlib
+import io
 import itertools
 import json
 import math
@@ -398,19 +400,51 @@ def slot_name(case, arm, number):
     return sha256(f"{case}\0{arm}\0{number}".encode())[:32]
 
 
+def saved_attempts(index):
+    """Return what the saved list of a batch still tells: the run and the slot of each attempt, by the name of its claim.
+
+    A row counts only if its case, arm and run number give the name of its claim again. So a list that is missing,
+    old or damaged tells less, and nothing false.
+    """
+    known = {}
+    with contextlib.suppress(OSError, csv.Error):
+        # It is read in one go, because on Windows an open list could not be replaced.
+        text = (index / "attempts.csv").read_bytes().decode("utf-8", errors="replace")
+        for row in csv.DictReader(io.StringIO(text, newline="")):
+            with contextlib.suppress(KeyError, TypeError, ValueError):
+                key = row["case"], row["arm"], int(row["run"])
+                if row["claim"] == f"{slot_name(*key)}.{int(row['attempt'])}":
+                    known[row["claim"]] = row["id"], key
+    return known
+
+
+def last_attempt(index, slot):
+    """Return the highest number of an attempt that a claim, a settlement, a record or the saved list still shows, or 0."""
+    names = [*(path.name for path in (index / "claims").iterdir()), *saved_attempts(index)]
+    for path in index.glob("*.json"):
+        # A record that cannot be read tells nothing. One that is being replaced has its claim.
+        with contextlib.suppress(OSError, KeyError, TypeError, ValueError):
+            record = json.loads(path.read_bytes())
+            names.append(f"{record['slot']}.{record['attempt']}")
+    found = (re.fullmatch(rf"{slot}\.(\d+)(\..*)?", name) for name in names)
+    return max((int(one[1]) for one in found if one), default=0)
+
+
 def claim_slot(index, slot, run_id, repeat):
-    """Take the next attempt of a slot. Refuse a second one unless the caller asks for it."""
+    """Take the next attempt of a slot, above all that still show. Refuse a second one unless the caller asks for it.
+
+    A gap below them is a lost claim, and its number is not free. Each claim is a new file, so two runners never
+    share a number.
+    """
     claims = index / "claims"
     claims.mkdir(exist_ok=True)
-    for attempt in itertools.count(1):
-        try:
-            with open(claims / f"{slot}.{attempt}", "x", encoding="ascii") as file:
-                file.write(run_id)
+    for attempt in itertools.count(last_attempt(index, slot) + 1):
+        if attempt > 1 and not repeat:
+            raise Refused("this case, arm and run number already has a record, or a trace of one. "
+                          "Pass --repeat to run it again.")
+        with contextlib.suppress(FileExistsError), open(claims / f"{slot}.{attempt}", "x", encoding="ascii") as file:
+            file.write(run_id)
             return attempt
-        except FileExistsError:
-            if not repeat:
-                raise Refused("this case, arm and run number already has a record. "
-                              "Pass --repeat to run it again.") from None
 
 
 # --- one run -----------------------------------------------------------------

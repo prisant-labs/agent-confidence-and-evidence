@@ -23,7 +23,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from judge import last_result, read_stream  # noqa: E402
 from run_case import (CONFIG, REPO, Refused, load_freeze, read_cost, read_source, sha256,  # noqa: E402
-                      slot_name, still_held, tree_hash)
+                      saved_attempts, slot_name, still_held, tree_hash)
 
 HASH_LIST = "hashes.json"
 OUTSIDE, SESSION = "outside", "session"
@@ -542,7 +542,7 @@ def take_up(plan, index, cap):
         attempt = work.read(record, wrong)
         if attempt.counts and any(earlier.counts for earlier in work.done[slot_keys[slot]]):
             attempt = work.read(record, "its slot already has a result")
-        # Without its claim, the number of the attempt would be free again.
+        # Without its claim, an attempt would be forgotten as soon as its record is lost too.
         cause = settled(index, claim) if attempt.stop == "look" and claim in claims else None
         if cause:
             attempt = replace(attempt, cause=cause, code="settled", stop=None)
@@ -578,12 +578,20 @@ def look_elsewhere(work, index):
     """Add the lost slots of another output folder. Its money is its own, and nothing there is changed.
 
     Return its own reason not to go on, or None. An attempt that nobody can sort could be a lost one.
+    The records say which slots there are. Of a settled attempt without a record, only the saved list still says it.
     """
     keys = set()
     for path in index.glob("*.json"):
         with contextlib.suppress(KeyError, TypeError, ValueError):
             record = json.loads(path.read_text(encoding="utf-8"))
             keys.add((record["case"], record["arm"], record["run"]))
+    claims = read_claims(index)
+    keys |= {key for claim, (run, key) in saved_attempts(index).items() if claims.get(claim) == run and settled(index, claim)}
+    known = {slot_name(*key) for key in keys}
+    gaps = sorted(claim for claim in claims if claim.split(".")[0] not in known)
+    if gaps:
+        raise Refused(f"in another output folder, nothing says which slot the claim {gaps[0]} belongs to. "
+                      "Give the command of that folder first")
     try:
         there, stop = take_up(replace(work.plan, slots=[], others=keys, belongs=lambda record: True), index, math.inf)
     except Refused as why:

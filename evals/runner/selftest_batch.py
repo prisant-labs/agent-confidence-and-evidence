@@ -635,7 +635,7 @@ def attempt_can_be_settled(root):
 
 
 def claim_comes_before_the_word(root):
-    """The claim of a finished run is gone. The maintainer's word alone may not free its number."""
+    """The claim of a finished run is gone. The maintainer's word alone settles nothing."""
     fake = Fake(root, 3)
     expect(fake.go()[0] == 0, "it did not finish")
     record = json.loads(next(fake.index.glob("r*.json")).read_text())
@@ -1085,6 +1085,65 @@ def other_folder_must_be_named(root):
     expect(bench.count_launches() == 9, "a session started")
 
 
+def settled_attempt_in_the_other_folder(root):
+    """A record cannot be read, and the maintainer settled the attempt. Its own folder goes on, so the other one must too."""
+    bench = Bench(root, ("a-1",), calls=[("fine", session())])
+    bench.write_requests("a", [("trust", "fine")])
+    expect(bench.go()[0] == 0, "it did not run")
+    index, record = bench.out / "index", next(r for r in bench.records() if r["arm"] == "plain")
+    (index / f"{record['id']}.json").write_text("{half")
+    (index / "claims" / f"{record['slot']}.1.session").touch()
+    code, lines = bench.go()
+    expect(code == 0 and bench.count_launches() == 9, ("its own folder did not go on", lines))
+    there, bench.out = bench.out, bench.root / "second"
+    before = look_of(there)
+    code, lines = bench.go("run", "--other", str(there), "--allow-lost", "0")
+    expect(code == 8 and "plain" in lines[-1] and bench.count_launches() == 9, ("the loss does not count", lines))
+    code, lines = bench.go("run", "--other", str(there))
+    expect(code == 0 and bench.count_launches() == 10, ("the other folder did not go on", lines))
+    expect(look_of(there) == before, "something changed in the other folder")
+
+
+def look_at_a_gap(root, change=lambda text, row: text, cause="session"):
+    """Take the record of a run away, settle the run, change the saved list, and start a batch in another folder."""
+    there, here = Fake(root, 3), Fake(root, 1, lost=0)
+    expect(there.go()[0] == 0, "it did not run")
+    record = json.loads((there.index / "r000-1.json").read_text())
+    (there.index / "r000-1.json").unlink()
+    claim, saved = there.index / "claims" / f"{record['slot']}.1", there.index / "attempts.csv"
+    if cause:
+        claim.with_name(f"{claim.name}.{cause}").touch()
+    text = saved.read_bytes()
+    saved.write_bytes(change(text, next(line for line in text.splitlines(True) if line.startswith(b"r000-1,"))))
+    return claim.name, lambda: here.go(other=(str(there.out),))[0], here
+
+
+def saved_list_explains_a_gap(root):
+    for name, cause, change, code in (
+            ("a loss counts", "session", lambda text, row: text, 8),
+            ("a cause outside the session is no loss", "outside", lambda text, row: text, 0),
+            ("other damage", "outside", lambda text, row: text + b"\xff\xfe,\0,x\n", 0)):
+        _, go, _ = look_at_a_gap(root, change, cause)
+        expect(go() == code, name)
+
+
+def gap_without_a_reason_is_refused(root):
+    """The list says which slot it was only for the same run, and only if the claim's name follows from it."""
+    changes = {"no list": lambda text, row: b"", "an old list": lambda text, row: text.replace(row, b""),
+               "another run": lambda text, row: text.replace(b"r000-1,", b"r999-1,"),
+               "another case": lambda text, row: text.replace(row, row.replace(b"case-0", b"case-7")),
+               "another number": lambda text, row: text.replace(row, row.replace(b",one,1,", b",one,2,")),
+               "another claim": lambda text, row: text.replace(row, row.replace(b".1,case", b".2,case")),
+               "half a row": lambda text, row: text[:text.index(row) + 50], "no first line": lambda text, row: row,
+               "no text": lambda text, row: b"\xff\0" * 99}
+    for name, change in changes.items():
+        claim, go, here = look_at_a_gap(root, change)
+        why = refuses(go, "in another output folder")
+        expect(claim in why and not here.launched, (name, why))
+    claim, go, here = look_at_a_gap(root, cause=None)
+    expect(claim in refuses(go, "in another output folder") and not here.launched, "nobody has settled it")
+
+
 ALL_CASES = [f"{a}-{n}" for a in "ab" for n in (1, 2, 3, 4, 5, 6, "p1", "p2", "p3")]
 
 
@@ -1218,6 +1277,17 @@ def foreign_call_is_no_start(root):
         bench.write_requests("a", [("trust", "one")])
         expect(bench.go("run")[0] == 0 and bench.count_launches() == 2, "the session was not repeated")
         expect("started in 0 of 1" in bench.count(), bench.count())
+
+
+def unknown_name_is_no_start(root):
+    """The host died right after it said that it knows no `check`. Only an answer that is cut leaves a start."""
+    said = selftest.skill_answer(selftest.unknown("check"))
+    for lacks, launches, shown in ((0, 2, "started in 0 of 1"), (1, 2, "started in 0 of 1"), (2, 1, "started in 1 of 1")):
+        died = session(events=[selftest.skill_call("check")], results=[], after=[said], lacks=lacks, exit=1)
+        bench = Bench(root, (), calls=[("one", session())], nth={"1": died})
+        bench.write_requests("a", [("trust", "one")])
+        expect(bench.go("run")[0] == 0 and shown in bench.count(), (lacks, bench.count()))
+        expect(bench.count_launches() == launches, (lacks, bench.count_launches()))
 
 
 def count_needs_whole_records(root):
@@ -1378,6 +1448,9 @@ CHECKS = {
     "stop: lost slots of the arms stop investigate": losses_stop_the_other_command,
     "stop: too many lost slots in the other folder": losses_stop_the_other_folder,
     "stop: the other folder must be named": other_folder_must_be_named,
+    "stop: a settled attempt without a record in the other folder": settled_attempt_in_the_other_folder,
+    "stop: the saved list names the slot of such an attempt": saved_list_explains_a_gap,
+    "stop: a gap in the other folder that nothing explains": gap_without_a_reason_is_refused,
     "stop: lost slots come before any other stop": lost_slots_are_named_first,
     "stop: a session that could not be stopped": left_running_wins,
     "stop: a refused run burns no attempt": refusal_burns_nothing,
@@ -1421,6 +1494,7 @@ CHECKS = {
     "starts: only long descriptions are cut": descriptions_are_cut,
     "starts: a start is final, unless a rule was broken": starts_are_final,
     "starts: a call from elsewhere is no start": foreign_call_is_no_start,
+    "starts: an unknown name whose answer lacks its line end is no start": unknown_name_is_no_start,
     "starts: the count needs whole records": count_needs_whole_records,
     "starts: a changed note is seen": note_is_guarded,
     "starts: a lost session counts against the bar": lost_starts_count_against_the_bar,

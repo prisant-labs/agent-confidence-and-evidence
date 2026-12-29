@@ -103,7 +103,7 @@ python run_case.py CASE_FOLDER ARM RUN_NUMBER OUTPUT_FOLDER
 
 From Python, call `run_case(case, arm, number, out)`. It returns the record, and it raises `Refused` when nothing was run.
 
-The same case folder name, arm and run number start only once in one output folder. A failed run is therefore never repeated unless you pass `--repeat`.
+The same case folder name, arm and run number start only once in one output folder. A failed run is therefore never repeated unless you pass `--repeat`. Anything that still shows an earlier attempt refuses a second one: its claim, a file that settles it, its record, or its row in `index/attempts.csv`.
 
 ## The freeze
 
@@ -146,7 +146,7 @@ The runner writes the record before the first session starts, with the state `st
 | Field | Meaning |
 |---|---|
 | `id` | A random name for this run. The output file has the same name |
-| `slot`, `attempt` | The slot is a hash of the case name, the arm and the run number. `attempt` counts from 1, and `--repeat` raises it |
+| `slot`, `attempt` | The slot is a hash of the case name, the arm and the run number. `attempt` counts from 1. With `--repeat` it is one above the highest number that anything still shows, so the number of a lost claim is never given again |
 | `case`, `arm`, `part`, `run` | What was run. `case` is the name of the case folder |
 | `state` | How the run ended. See the next table |
 | `error` | Why the state is not `ok`, when `steps` does not show it |
@@ -203,7 +203,7 @@ One rule covers everything: what the judge does not understand keeps the run out
 
 **What is left.** The session changed its inputs or its plugin copy. The usage names a second model. The result gives no usable cost.
 
-An outside call is excused only when the stream shows that the host refused it and did not run it. A call of a skill that the step does not have is excused only if the host's answer is an error that reads exactly `<tool_use_error>Unknown skill: NAME</tool_use_error>`, with the name that was called. A refusal does not excuse it. An error alone is no excuse, because an error can follow a read. A failed read inside the folders is normal, and it voids nothing.
+An outside call is excused only when the stream shows that the host refused it and did not run it. A call of a skill that the step does not have is excused only if the host's answer is an error that reads exactly `<tool_use_error>Unknown skill: NAME</tool_use_error>`, with the name that was called. That answer counts even if the stream stops right before the end of its line. One that is cut earlier proves nothing. A refusal does not excuse the call. An error alone is no excuse, because an error can follow a read. A failed read inside the folders is normal, and it voids nothing.
 
 A new Claude Code version may add a built-in plugin or skill. Every run is then void until the list in `arms.json` is updated.
 
@@ -241,6 +241,7 @@ Cases: 12 of 12 of part 1, and 6 of 6 of part 2. Slots: 144 for the arms, and 6 
 - A folder without a batch, or with another freeze file, is refused.
 - Commands in two folders of the test never run at the same time. A second one is refused while the first one runs.
 - If an attempt in the other folder needs a look, this command stops too, because that attempt could be a lost slot.
+- An attempt there may be settled without a readable record. Then only `index/attempts.csv` in that folder still names its slot. The script uses a row only if the claim holds the same run, and if the case, the arm and the run number give the name of the claim again. If no row explains the claim, the start is refused. Give the command of that folder first, because it writes the list again.
 
 **The order.** Three rounds each hold one run of every case in every arm, shuffled with the seed in `arms.json`. The same cases and the same `arms.json` always give the same order. `--dry-run` prints it by counts, with a mark that changes when the order changes. It starts nothing, and it needs no cap. It ends with code 6, 8, 10 or 12 if a folder already asks for that stop. It needs no `--other`, but without one it sees only its own folder.
 
@@ -275,7 +276,7 @@ A cap that proves too small loses nothing. The same command with a higher cap go
 `slots.py` holds the table of causes once. A slot is repeated only for a cause outside the session, and at most three attempts are made. An attempt that ended on the usage limit or the sign-in does not count toward the three. It always stops the batch.
 
 - How the session ended decides about its slot. A notice about the usage limit stops the batch, and it excuses nothing.
-- If any arm has more than two lost slots, no command of the test goes on. The lost slots of an arm are added up over all folders.
+- If any arm has more than two lost slots, no command of the test goes on. The lost slots of an arm are added up over all folders. [The bars](../bars.md) ask only that every command that runs or judges this arm stops, so the scripts stop more than that page requires.
 - A repeat waits until every other slot of its round had its first attempt.
 - The first run of each start goes alone. The others follow when it had no outside trouble. After an outside failure, runs go alone again.
 - A slot of a runner that died is repeated only after its session has ended. The script sees that from the events file, which a live session holds open.
@@ -318,7 +319,7 @@ After every code above 2, the finished runs are kept.
 Code 12 names one attempt by its claim, such as `3f0c….1`, and says what is wrong. The batch starts nothing until that is settled. Never move the attempt away, because its cost would then be forgotten.
 
 1. **Put back what is missing,** from the recycle bin or a backup.
-2. **If the claim is gone, write it again.** Without its claim, an attempt cannot be settled, because its number would be free again. A claim is a small text file in `index/claims/` that holds the `id` of the run.
+2. **If the claim is gone, write it again.** Without its claim, an attempt cannot be settled, because it would be forgotten as soon as its record is lost too. A claim is a small text file in `index/claims/` that holds the `id` of the run.
    - If the record is still there, the name is its `slot` and its `attempt`, with a point between them.
    - If only the events are left, find the `id` in `index/attempts.csv`. The column `claim` gives the name.
    - If that list does not name the run either, nobody can say which slot it was. Then the batch cannot go on in this folder, and the maintainer decides.
@@ -350,7 +351,7 @@ python run_starts.py run REQUESTS OUTPUT_FOLDER --frozen freeze.json --hashes re
 `REQUESTS` holds one folder for each of the two writers, with `note.md` and `requests.json`. Each writer gives 15 requests for each list, and `arms.json` says how many of each kind. Anything else is refused without `--partial`. A request that begins with `/` or `-` is refused, and the whole test with it, because the host would take it for a command or an option. Give this test an output folder of its own. The cap, the repeats, the stops and the exit codes are those of the batch. Each list counts as an arm, so more than two lost sessions in a list stop the work. `--other` names the output folder of the arms.
 
 - **The plugin.** Each session loads the whole plugin under its real name. A description of more than 155 characters is cut there, and gets "…". A shorter one stays as it is, because a host shows it in full.
-- **What counts.** A start is a call of the Skill tool for `check`, with or without the plugin's name. The call must come from the session itself, after a sound first event, and before the result, a second first event or any fault in the events. A call that the host answers with "Unknown skill" ran nothing, and it is no start. Any other start is final. If the money, the time or the connection ends after it, the session still counts as a start. A broken rule or a wrong setup does not count.
+- **What counts.** A start is a call of the Skill tool for `check`, with or without the plugin's name. The call must come from the session itself, after a sound first event, and before the result, a second first event or any fault in the events. A call that the host answers with "Unknown skill" ran nothing, and it is no start, even if that answer lacks its line end. Any other start is final. If the money, the time or the connection ends after it, the session still counts as a start. A broken rule or a wrong setup does not count.
 - **One observation.** The runner saves the calls in the record under `skills_called`. The repeat rule and the report both read them there, and nothing reads the events a second time.
 - **Two reasons of the judge do not apply here.** A session that starts no skill need not read the rules page. It may also call each skill that its host lists.
 - **No early stop.** A session that started `check` runs to its end. A stopped session would report no cost, and the cap would then count its full limit.
@@ -369,7 +370,7 @@ The files in `index` do show them, `attempts.csv` included. Open that folder onl
 - **Blinding is partial.** The marks and reply forms of the skills are recognisable, whatever the words say.
 - **Each run saves no conversation, except a two-step run.** The second step has to resume it, so the host keeps it on this computer.
 - **Hashes identify files, not behaviour.** The model behind a name can still change.
-- **Files can be lost in a way that nobody sees.** If someone removes the claim, the record and every file of an attempt, nothing is left to notice.
+- **Files can be lost in a way that nobody sees.** If someone removes the claim, the record and every file of an attempt, nothing is left to notice. If only its events or its output are left, and `index/attempts.csv` does not name the run, nobody can say which slot it was. A batch then stops. But `run_case.py` alone cannot tell, and it could give the number of that attempt again.
 - **The forms of some host errors were never seen live.** The stop for the usage limit follows the host's documentation. If it looks different, two such failures in a row still stop the batch with code 9.
 - **The lock and the check for a live session were tried on Windows only.** Other systems use a file lock that no trial has shown yet.
 

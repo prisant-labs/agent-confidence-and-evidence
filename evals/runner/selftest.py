@@ -4,6 +4,7 @@ Usage: python selftest.py
 Exit code 0 means every check passed, and 1 means at least one failed or did not finish.
 The whole test ends within a minute, even when a child process hangs.
 """
+import contextlib
 import faulthandler
 import json
 import os
@@ -63,12 +64,13 @@ def fill(value):
     return value
 
 
-def emit(event, cut=False, spoil=False, end=b"\n"):
+def emit(event, cut=False, spoil=False, lacks=0):
     line = json.dumps({"session_id": session, **event}, ensure_ascii=False).encode("utf-8", "surrogatepass")
     if event["type"] == "result":
         line = json.dumps({"session_id": session, **event}).encode()
     line = line[:len(line) // 2] if cut else line.replace(b"\"name\"", b"\"\xff\": 1, \"name\"", 1) if spoil else line
-    sys.stdout.buffer.write(line + end)
+    line += b"\n"
+    sys.stdout.buffer.write(line[:len(line) - lacks])
     sys.stdout.buffer.flush()
 
 
@@ -128,11 +130,10 @@ result = {"type": "result", "subtype": "success", "is_error": False, "stop_reaso
 result.update(call.get("result", {}))
 for key in call.get("without", []):
     del result[key]
-results = [{**result, **changes} for changes in call.get("results", [{}])]
-for number, one in enumerate(results, 1):
-    emit(one, end=b"" if call.get("unended") and number == len(results) else b"\n")
-for event in call.get("after", []):
-    emit(fill(event))
+ending = [{**result, **changes} for changes in call.get("results", [{}])] + [fill(event) for event in call.get("after", [])]
+for number, one in enumerate(ending, 1):
+    # So many bytes of the last line never came. The first of them is the line end.
+    emit(one, lacks=call.get("lacks", 0) if number == len(ending) else 0)
 sys.stdout.buffer.write(call.get("tail", "").encode())
 sys.stdout.buffer.flush()
 sys.exit(call.get("exit", 0))
@@ -425,7 +426,7 @@ def uncertain_total_is_unknown(least, *results, **call):
 def cut_result_ends_nothing(root):
     """A result that lacks its line end gives its total alone. The run looks as if the result had not come."""
     for changes in ({}, {"subtype": "error_max_budget_usd", "is_error": True}):
-        record = Bench(root, {"results": [changes], "unended": True}).run()
+        record = Bench(root, {"results": [changes], "lacks": 1}).run()
         expect(record["state"] == "failed" and record["tokens"] is None and not record["void"], record)
         expect(record["steps"][0]["subtype"] is None, record["steps"])
 
@@ -465,6 +466,51 @@ def unknown_skill_is_excused(root):
     expect(record["skills_called"] == ["kit:annotate"], record["skills_called"])
 
 
+def died_with(answer, *before, **more):
+    """A session that called a skill and died. The host's answer is the last line of its stream."""
+    return {"no_rules": True, "events": before or [skill_call("check")], "results": [], "after": [answer], "exit": 1, **more}
+
+
+def last_answer_needs_no_line_end(root):
+    """The host's own words prove that nothing ran, whether or not the line end still came."""
+    for lacks in (0, 1):
+        record = Bench(root, died_with(skill_answer(unknown("check")), lacks=lacks)).run()
+        expect((record["skills_called"], record["unknown_skills"]) == ([], ["check"]), (lacks, record["skills_called"]))
+        expect(record["state"] == "failed" and not record["void"] and record["cost_usd"] is None, (lacks, record))
+
+
+def last_answer_proves_no_more(root):
+    """Without its line end, an answer passes the same checks as any other. A cut one proves nothing."""
+    good, no_error = skill_answer(unknown("check")), skill_answer(unknown("check"))
+    no_error["message"]["content"][0]["is_error"] = False
+    other_id = skill_answer(unknown("check"))
+    other_id["message"]["content"][0]["tool_use_id"] = "g"
+    for name, call in {
+            "cut": died_with(good, lacks=2), "another conversation": died_with({**good, "session_id": "other"}, lacks=1),
+            "another agent": died_with({**good, "parent_tool_use_id": "x"}, lacks=1),
+            "another call": died_with(other_id, lacks=1), "no error": died_with(no_error, lacks=1),
+            "another name": died_with(skill_answer(unknown("noop")), lacks=1),
+            "a second answer": died_with(good, skill_call("check"), skill_answer("It ran."), lacks=1)}.items():
+        record = Bench(root, call).run()
+        expect((record["skills_called"], record["unknown_skills"]) == (["check"], []), (name, record["skills_called"]))
+
+
+def last_answer_does_nothing_else(root):
+    """It ends no session, starts no call, adds no path, undoes no earlier excuse and closes no open call."""
+    record = Bench(root, died_with(skill_call("noop"), {"type": "rate_limit_event"}, lacks=1)).run()
+    expect(record["skills_called"] == [] and not record["void"], ("it started a call", record))
+    record = Bench(root, died_with(skill_answer("It ran."), skill_call("noop"), skill_answer(unknown("noop")), lacks=1)).run()
+    expect(record["unknown_skills"] == ["noop"] and not record["void"], ("it undid an excuse", record))
+    read = {**skill_call(""), "message": {"content": [
+        {"type": "tool_use", "id": "f", "name": "Read", "input": {"file_path": "answer.md"}}]}}
+    record = Bench(root, died_with(skill_answer("x", tool_use_result={"filePath": "{outside}"}), read, lacks=1)).run()
+    expect(record["state"] == "failed" and not record["void"], ("it added a path", record))
+    # Here the session ended well before that line, so its stream must still be whole.
+    record = Bench(root, {"events": [skill_call("noop")], "after": [skill_answer(unknown("noop"))], "lacks": 1}).run()
+    expect(record["unknown_skills"] == ["noop"] and record["cost_usd"] is None and not record["output"], record)
+    expect(record["void_reasons"][:2] == ["the events end in half a line", "a call without its answer"], record["void_reasons"])
+
+
 def second_run_refused(root):
     bench = Bench(root, {})
     first = bench.run()
@@ -475,6 +521,71 @@ def second_run_refused(root):
         expect((first["attempt"], again["attempt"]) == (1, 2) and first["slot"] == again["slot"], again)
         return
     raise AssertionError("the same run started twice")
+
+
+def leave_trace(index, slot, kind, number=2):
+    """Leave one thing in the output folder that shows an attempt, and nothing else of it."""
+    claims = index / "claims"
+    claims.mkdir(parents=True, exist_ok=True)
+    if kind == "a record":
+        (index / "r.json").write_text(json.dumps({"id": "r", "slot": slot, "attempt": number}))
+    elif kind == "files and the saved list":
+        (index / "r.step1.events.jsonl").touch()
+        (index / "attempts.csv").write_text(f"id,claim,case,arm,run,attempt\nr,{slot}.{number},case-one,statuses,1,{number}\n")
+    else:
+        (claims / f"{slot}.{number}{'' if kind == 'a claim' else '.outside'}").touch()
+
+
+TRACES = ("a claim", "a settlement", "a record", "files and the saved list")
+
+
+def number_is_never_given_twice(root):
+    """Claim 1 is lost while claim 2 survives. The next attempt is the third one."""
+    bench = Bench(root, {})
+    numbers = [bench.run(repeat=n > 0)["attempt"] for n in range(2)]
+    slot = runner.slot_name("case-one", "statuses", 1)
+    (bench.out / "index" / "claims" / f"{slot}.1").unlink()
+    expect((*numbers, bench.run(repeat=True)["attempt"]) == (1, 2, 3), "a number was given twice")
+
+
+def every_trace_takes_its_number(root):
+    slot, found = runner.slot_name("case-one", "statuses", 1), {}
+    for kind in TRACES:
+        index = Path(tempfile.mkdtemp(dir=root))
+        leave_trace(index, slot, kind)
+        found[kind] = runner.claim_slot(index, slot, "new", True)
+    expect(found == dict.fromkeys(TRACES, 3), found)
+
+
+def every_trace_refuses_a_run(root):
+    """Without --repeat, whatever still shows an earlier attempt refuses the run, as its claim does."""
+    started = []
+    for kind in TRACES:
+        bench = Bench(root, {})
+        leave_trace(bench.out / "index", runner.slot_name("case-one", "statuses", 1), kind)
+        with contextlib.suppress(Refused):
+            bench.run()
+        started += [kind] if bench.log.exists() else []
+    expect(not started, f"a session started beside {started}")
+
+
+def other_things_take_no_number(root):
+    """Another slot, a damaged record and a damaged list show no attempt of this one. The first number stays 1."""
+    slot, other = runner.slot_name("case-one", "statuses", 1), runner.slot_name("case-one", "statuses", 2)
+    index = Path(tempfile.mkdtemp(dir=root))
+    for kind in TRACES:
+        leave_trace(index, other, kind)
+    (index / "half.json").write_text("{half")
+    (index / "list.json").write_text("[]")
+    (index / "attempts.csv").write_text(f"id,claim,case,arm,run,attempt\nr,{slot}.4,case-two,statuses,1,4\nr,{slot}.4\n\0")
+    expect(runner.claim_slot(index, slot, "new", False) == 1, "another number")
+
+
+def two_runners_share_no_number(root):
+    slot, index = runner.slot_name("case-one", "statuses", 1), Path(tempfile.mkdtemp(dir=root))
+    with ThreadPoolExecutor(8) as pool:
+        found = sorted(pool.map(lambda n: runner.claim_slot(index, slot, str(n), True), range(24)))
+    expect(found == list(range(1, 25)), found)
 
 
 def record_comes_first(root):
@@ -816,8 +927,8 @@ CHECKS = {
     "money: a total that is a Boolean": uncertain_total_is_unknown(0, {"total_cost_usd": False}),
     "money: a total that is text": uncertain_total_is_unknown(0, {"total_cost_usd": "0.1"}),
     "money: a second total without its line end": uncertain_total_is_unknown(
-        1.8, {}, {"total_cost_usd": 1.8}, unended=True),
-    "money: a single total without its line end": uncertain_total_is_unknown(1.8, {"total_cost_usd": 1.8}, unended=True),
+        1.8, {}, {"total_cost_usd": 1.8}, lacks=1),
+    "money: a single total without its line end": uncertain_total_is_unknown(1.8, {"total_cost_usd": 1.8}, lacks=1),
     "money: a total before half a line": uncertain_total_is_unknown(0.01, tail='{"half'),
     "money: a total after a line that cannot be read": uncertain_total_is_unknown(0.01, tools=[UNREADABLE]),
     "money: a total without its line end, after the runner died": cut_total_is_seen_later,
@@ -844,9 +955,18 @@ CHECKS = {
     "calls: a later call with the same id undoes no call": calls_are_kept(["kit:check"], events=[
         skill_call("kit:check"), skill_call("noop"), skill_answer(unknown("noop"))]),
 
+    "calls: an unknown skill, and the answer lacks only its line end": last_answer_needs_no_line_end,
+    "calls: a last answer that is cut or not in order undoes no call": last_answer_proves_no_more,
+    "calls: a last answer without its line end does nothing else": last_answer_does_nothing_else,
+
     "record: it exists before the session starts": record_comes_first,
     "record: breakage after spending is recorded": breakage_is_recorded,
     "record: a run does not repeat silently": second_run_refused,
+    "record: the number of a lost claim is not given again": number_is_never_given_twice,
+    "record: whatever still shows an attempt takes its number": every_trace_takes_its_number,
+    "record: whatever still shows an attempt refuses a silent repeat": every_trace_refuses_a_run,
+    "record: a new slot begins with 1": other_things_take_no_number,
+    "record: two runners never share a number": two_runners_share_no_number,
     "record: a session that outlives its runner is seen": live_session_is_seen,
 
     "freeze: an unchanged setup runs": frozen_run,
