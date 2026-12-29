@@ -18,7 +18,7 @@ Keep the plugin's folders together. Every skill reads `references/confidence.md`
 
 ## How far to trust the levels
 
-The levels are assigned by rule and have not been measured. Nobody knows yet how often a claim rated High turns out to be wrong.
+The levels are assigned by rule and have not been measured. Nobody knows yet how often a claim rated High turns out to be wrong. A first test is planned, and its rules are explained [in plain words](docs/how-we-test.md) and [for technical readers](docs/how-we-test-technical.md).
 
 A rating comes from the evidence that the agent examined, not from how sure it felt. [The confidence rules](references/confidence.md) say how each status is picked. Read the reason beside a status, and check it yourself when a decision depends on the claim.
 

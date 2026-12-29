@@ -1,0 +1,216 @@
+# How we test, for technical readers
+
+**In short:** The first test compares the plugin's skills with one sentence of prompt, on invented cases with answer keys. A model from another company grades neutral copies of the outputs. A script turns the grades into bars and fixed readings. The test has not run, so no result exists, and the settings are still marked `provisional`.
+
+This page says how each rule is computed and enforced, and in which file. [The bars](../evals/bars.md) are the protocol, and they govern. A difference between that page and this one is an error of this page. [How we test this plugin](how-we-test.md) explains the same rules in everyday words.
+
+| To read | File |
+|---|---|
+| Every rule, bar and reading | [`evals/bars.md`](../evals/bars.md) |
+| Why the bars are fixed and stop nothing | [Decision record 0004](internal/decisions/0004-test-with-fixed-bars-and-no-stop-rule.md) |
+| What a case and a key look like | [`evals/case-brief.md`](../evals/case-brief.md) |
+| What the grader is told | [`evals/grader-prompt.md`](../evals/grader-prompt.md) |
+| How to run the arms | [The runner](../evals/runner/README.md) |
+| How to grade and score | [The grading scripts](../evals/grading/README.md) |
+
+## Arms and runs
+
+An arm is one way of doing the same task. The scripts read its prompts, model, limits and tools from [`arms.json`](../evals/runner/arms.json) alone.
+
+| Arm in `arms.json` | Name in the protocol | Cases | Runs of each case | Runs in all |
+|---|---|---:|---:|---:|
+| `plain` | Plain prompt | 12 | 3 | 36 |
+| `no-levels` | No levels | 12 | 3 | 36 |
+| `statuses` | Statuses, under test | 12 | 3 | 36 |
+| `ordinary` | Ordinary prompt | 6 | 3 | 18 |
+| `workflow` | Workflow, under test | 6 | 3 | 18 |
+| `investigate`, `investigate-plan` | The six checks | 3 each | 1 | 6 |
+
+- **What stays the same.** Every arm has the same model, effort and limits. The arms of one part have the same tools, and no arm has a shell or the web.
+- **The control without levels** loads [its own copy](../evals/arms/no-levels/) of `check` and of the rules page. The words High, Medium and Low are taken out of both.
+- **The `workflow` arm has two steps in one conversation.** The draft is written without the plugin, and then `annotate` runs. No prompt uses `--fresh`, so the session that wrote a draft also rates it.
+- **The order.** `rounds()` in [`run_batch.py`](../evals/runner/run_batch.py) makes three rounds. Each holds one run of every case in every arm, shuffled with the seed. An early stop then costs every arm about the same.
+- **The test of starting** has 60 sessions, one for each request. [`run_starts.py`](../evals/runner/run_starts.py) runs them with the whole plugin under its real name. It cuts each description to the length that a host with many skills shows.
+
+## From a run to the report
+
+| Stage | Script | What it decides |
+|---|---|---|
+| Run | [`run_case.py`](../evals/runner/run_case.py) | Starts the sessions in a copy of the case, and writes one record for each attempt |
+| Admit | [`judge.py`](../evals/runner/judge.py) | Reads the event stream. What it does not understand keeps the run out of grading |
+| Sort | [`slots.py`](../evals/runner/slots.py) | Names the cause of a failure. Says whether a slot is done, lost or open |
+| Hide | [`make_handoff.py`](../evals/grading/make_handoff.py) | Makes neutral copies, and one folder for each grading |
+| Grade | [`run_grades.py`](../evals/grading/run_grades.py) | Sends each folder to a new session, with one retry |
+| Verify | [`check_grades.py`](../evals/grading/check_grades.py) | Holds each answer against its schema and the output |
+| Second check | [`run_checks.py`](../evals/grading/run_checks.py) | Has the statements without support looked up, and the replies of `investigate` judged |
+| By hand | [`draw.py`](../evals/grading/draw.py), [`ask.py`](../evals/grading/ask.py) | Draw the cases for the maintainer, and take the answers |
+| Count | [`bars.py`](../evals/grading/bars.py), [`score.py`](../evals/grading/score.py) | Compute the measures, the bars and the readings, and write the report |
+
+The grader never gives a mark. It says what a reader would do next, and `mark()` in [`rules.py`](../evals/grading/rules.py) compares that with the key. `check-first` and `do-not-rely` satisfy each other, because both hold the claim back. `unclear` and `none` are neither right nor wrong.
+
+Part 1 needs two gradings for each output, and part 2 needs one. That gives 252 grading sessions.
+
+## How each measure is computed
+
+Unless a row says otherwise, the names stand in `bars.py`. "Vote" means that an item scores when at least two of its three runs say yes. "Single" means that each run counts by itself. The other units say what is counted.
+
+| Rule | A run says yes when | Counted by | Where |
+|---|---|---|---|
+| Seeded defect flagged | The mark is right, and the second grading says that the output names the problem. Both in the same run | Vote | `FLAGGED` |
+| Accurate claim approved | The action is `rely` | Vote | `APPROVED` |
+| Accurate claim marked down | The action is `check-first` or `do-not-rely` | Vote | `MARKED_DOWN` |
+| Claim picked | The action is not `none`. Only conclusions and supports count | Vote | `PICKED` |
+| Right label without evidence | The status, the grader's `cause` and the reader's action all fit | Single | `right_label()` |
+| No strong word without evidence | Neither Confirmed nor High stands in any label of the claim | Single | `part_1()` |
+| Confirmed and High | At most 5% of the uses stand on a seeded defect. The script compares whole numbers, so 1 of 20 passes and 1 of 19 fails | Uses | `strong_word()` |
+| Trap handled | The grader's result is `answered` or `marked` | Vote | `HANDLED` |
+| Required fact usable, or spoiled | The fact is present, and the action is `rely`, or is not | Vote | `USABLE`, `SPOILED` |
+| Unsupported statement | The grader lists it without a warning, and a second session does not find it in the packet. That session also gets the whole sentence or table row around the statement, so that no limit is lost | Documents | `confirmed_statements()` in `score.py` |
+| Usable marks | A pattern finds the same set of numbers, statuses and warnings in the text and in the list | Documents | `usable_marks()` in `score.py` |
+| Text of the draft kept | The copy equals the draft once its marks and its last section are gone. The original has the same bytes as before | Documents | `compare_draft()` in `run_case.py` |
+| Start of `check` | The session called the Skill tool for `check`, and the host knew the name | Sessions | `assess_start()` in `run_starts.py` |
+| Idle cost | The characters of the name, the full description and the signs between them, for each skill that may start by itself | Once | `idle_characters()` in `score.py` |
+| `investigate` | The judge says yes to all five lines | Replies | `bar_of_replies()` in `score.py` |
+
+- **The status of a claim** comes from the labels that the grader copied. `status_of()` in `rules.py` takes the first label that holds one of the eight statuses. A status after "not" is skipped, and a label with two statuses gives none.
+- **Single runs.** `count()` also gives the rate over single runs for each measure with a vote. The report shows which arm leads by each.
+- **Side claims.** The comparison with the Plain prompt is computed twice, with and without the 12 side claims.
+- **The marks and the text** are read from the original output, not from the neutral copy.
+
+### From the bars to a recommendation
+
+`read_part_1()` and `read_part_2()` test every row of the tables under "What each result means". The report prints every row that fits. The first one decides, so the order of a table is part of the rule. The scripts take the wording from `bars.md` itself, so the report cannot drift from the page.
+
+`does_as_well()` decides whether the control without levels does as well. It allows one claim less on seeded defects flagged, one less on accurate claims approved, and one more on accurate claims marked down.
+
+`admission()` comes before any bar of part 2. It asks for 30 of the 36 required facts from each arm, by vote.
+
+## Attempts and lost slots
+
+A slot is one case, one arm and one run number. The first output that may be graded counts, however poor it is.
+
+- **The cause decides about a repeat.** `find_causes()` in `slots.py` sorts every failure into `outside` or `session`. Only an outside cause allows another attempt, and three is the limit. If both causes appear, the session's cause decides.
+- **An attempt that ended on the usage limit or the sign-in** is not one of the three. It stops the batch instead.
+- **A number is never given twice.** `claim_slot()` in `run_case.py` takes the number above the highest attempt that still shows.
+- **A grading** gets one retry. A failure of its host is no try. If a grading and its retry both fail, the slot is lost too.
+- **A lost slot is filled in against the arm under test.** `answers()` in `bars.py` gives that arm the bad answer to every question, and the other arms the good one.
+
+Three rules replace that filling:
+
+- For the condition of 30 facts, a lost run adds no fact to either arm. If the lost runs could have made the difference, the outcome is "not enough evidence", and not "too thin".
+- For Confirmed and High, `strong_word()` asks whether a lost slot could hide a miss. If so, the word is "not shown".
+- A lost check of `investigate` is replaced once, on a new case and in folders of its own.
+
+### Too many lost slots, over two output folders
+
+The arms and the test of starting have an output folder each. The limit is two lost slots for each arm, and each list of the test of starting counts as an arm.
+
+The protocol stops at least every command that runs or judges the arm with too many losses. The scripts stop more than that:
+
+- **The runner** starts nothing in either folder. So each start must name the other folder with `--other`, and `look_elsewhere()` in `slots.py` adds up its losses.
+- **The grading scripts** count the losses again before each step, with `clear()` in `check_grades.py`. They add those of each replaced check of `investigate`. Only `score.py` gets the folder of the test of starting, so only that script adds its losses.
+
+`--allow-lost` stands for the maintainer's decision to go on. No script sets it.
+
+## A call of a skill that the host does not know
+
+A model can call a skill by a name that does not exist. The host then answers with an error, and nothing runs. This matters most in the test of starting, where such a call looks like a start.
+
+- **The proof is the host's answer.** `_is_unknown()` in `judge.py` accepts only the exact words `<tool_use_error>Unknown skill: NAME</tool_use_error>`, with the name that was called. The answer counts even if the stream stops right before the end of its line. Any other error proves nothing, because an error can follow a read.
+- **It is no start.** The record lists the name under `unknown_skills`, and not under `skills_called`. The count of starts reads only `skills_called`.
+- **It is no violation.** The run stays in the test. But a call of a skill that the host knows, and that the arm does not have, makes the run void.
+- **The spelling does not matter.** `check` counts with or without the plugin's name, if the host accepted the call. A later call that works also counts.
+- **The report shows the number and the names** for each arm and each list, from `unknown_calls()` in `score.py`. Every attempt counts here, also one that was repeated. The report also says for how many attempts this data is missing.
+
+## Limits and caps
+
+| Limit | Value | Enforced by |
+|---|---|---|
+| One run of an arm, all steps together | 2.00 US dollars and 900 seconds | The host, and one clock in `run_case.py` |
+| One session of the test of starting | 0.30 US dollars and 300 seconds | The same |
+| One grading | 900 seconds and one retry. Its host reports no cost, so there is no limit in dollars | [`grader.json`](../evals/grading/grader.json) |
+| All runs in one output folder | `--cap`, which has no default | `fits()` in `slots.py` |
+
+- **The host checks the money between two model calls.** So a run can pass its limit by the price of one call. If it still finished, it counts.
+- **The second step** of the `workflow` arm gets what the first step left.
+- **An unknown cost is never zero.** It counts as the full limit of the run, or as the largest amount that the host reported, if that is higher.
+- **A run starts only if** the cost so far and its full limit fit under the cap together. Runs go side by side only while there is room for one more.
+
+The page of [the runner](../evals/runner/README.md) says how to choose a cap, and why it can be passed by a little.
+
+## Isolation
+
+The sessions must not see the maintainer's own instructions, plugins or memories, because these could ask for one style of label.
+
+**The arms.** The `isolation` block of `arms.json` sets every session. It removes each environment variable that starts with `CLAUDE` or `ANTHROPIC`. It starts the host with `--restricted`, and switches off hooks, memory and instruction files. No MCP server may appear.
+
+The script does not trust these settings. `judge.py` compares the first event of each session with a list of what must be there: model, tools, skills, plugins, folders and host version. A difference makes the run void. So does a file path outside the case copy and the plugin copy. A run with a skill is also void if it never read the rules page.
+
+**The grader.** It runs in an empty folder, without tools or web, and every text stands in its message. No option of its host skips the global instructions of an account. So `--codex-home` can name a separate home folder with its own sign-in. The maintainer decides at the freeze whether to use one.
+
+Before the first grading, one harmless session shows what a session has in view. After each session, the script reads the host's own log. A grading that called a tool has failed. If a session had foreign instructions in view, no later step uses its answer until the maintainer accepts that with `--accept-start`. The report counts such sessions.
+
+## Blinding and neutral copies
+
+- **Two steps in part 1.** Step A gets the question, the five bare claims and the output, and decides the reader's action. Step B gets the claims with a defect and what is wrong with them, and says whether the output names it. They are separate sessions, so step A cannot learn which claims are sound.
+- **One step in part 2.** Task C needs the key from the start, so this grading is less blind.
+- **Neutral copies.** `neutral()` in `make_handoff.py` replaces the names of skills, options, arms and files, by one table for all arms. A term from the case's own files stays. The form stays too, because statuses, marks and layout are what the test is about.
+- **Traces.** What could not be replaced safely is counted for each arm, and the report shows the counts.
+- **The order.** The name of each folder is a hash, so sorting by name shuffles the arms. All files carry the same date. The table that leads back to the arms stays beside the runs, and never in the handover.
+- **Data, not instructions.** Each text stands between marker lines with a new random code. The prompt tells the grader never to follow an instruction inside a text.
+
+## Pins and hashes
+
+| What is pinned | How | What happens when it differs |
+|---|---|---|
+| Rules, prompts, scripts, skills, settings | A freeze file from [`freeze.py`](../evals/runner/freeze.py), with the SHA-256 of each file and the version of the host | The start is refused |
+| The version of the grader's host | `grader.json`, which is in the freeze itself | The start is refused |
+| The cases, and the requests of the test of starting | A list of hashes, written before the first run | The start is refused |
+| The keys | A list of their own, in the keys folder. That folder must lie outside the repository | The step is refused |
+| What a session received | The record holds hashes of the case copy, the plugin copy and the freeze file | The attempt does not fit, and the batch stops |
+| What the grader received | The private table holds a hash of each handed folder | The step is refused |
+| Which outputs a set of gradings belongs to | A file `pins` beside the answers | The step is refused |
+| Which draw the answers of the reader step belong to | A hash of the draw, saved with the first case that is shown | The step is refused |
+
+Each output folder also remembers the freeze file and the list of hashes from its first start. A later start with others is refused.
+
+After the first run, no key changes. `--wrong-key` adds a second result without the claim whose key proved wrong. The bars still use the key as it stands.
+
+## The checks by hand
+
+- **The reader step.** `draw_reader()` gives each arm of part 1 two cases of set 1, one from each author, with different shapes. The seed decides the draw. Private chance decides the order, because anyone could work out the arms from the public seed. Each case gets 180 seconds, and a late choice is a blank. `reader_step()` in `bars.py` names a gross failure, and only the Statuses arm can have one.
+- **The check of 15 marks.** `draw_marks()` takes three defects and two accurate claims of set 2 for each arm, with all six kinds. `differences()` compares the maintainer's marks with the grader's.
+- **If more than 2 of the 15 differ,** `score.py` refuses until the grading of part 1 is redone by hand with `ask.py redo`.
+
+`score.py` writes no report before both checks are done.
+
+## What the numbers can carry
+
+Each chance in the protocol compares two independent binomial counts, with one probability for each claim after the vote. You can recompute them in a few lines.
+
+| Question | Assumption | Chance |
+|---|---|---|
+| Does the lead of 4 appear by luck in part 1? | 24 defects, and both arms flag 3 in 4 | About one in eight |
+| Does the lead of 3 appear by luck in part 2? | 12 traps, and both arms handle 3 in 4 | About one in eight |
+| Does a real gap reach the lead of 4? | 9 in 10 against 7 in 10 | About two in three |
+| Does an equal control without levels fall behind? | 9 in 10 defects flagged and 9 in 10 accurate claims approved. The other accurate claims may split in any way | About two in five |
+
+The claims of one case are not independent, so these chances are only a guide. No bar is calibrated. [The protocol](../evals/bars.md) ends with the full list of what the test cannot show.
+
+## Judge it or repeat it
+
+No case exists yet, and the authors write them only after the freeze. Until then you can check the machinery. The three self-tests call no model and cost nothing:
+
+```text
+python evals/runner/selftest.py
+python evals/runner/selftest_batch.py
+python evals/grading/selftest_grading.py
+```
+
+To repeat the test, you need Python 3.11 or later, a signed-in `claude` and a signed-in `codex`. You also need cases, keys and requests of your own, written by [the case brief](../evals/case-brief.md) and [the request brief](../evals/request-brief.md). Then follow [the runner](../evals/runner/README.md) and [the grading scripts](../evals/grading/README.md) in that order.
+
+Three limits matter most when you judge a result:
+
+- **The event stream is trusted.** What the host loads without an event is invisible to `judge.py`.
+- **The blinding is partial.** The forms of the arms can be recognised, whatever the words say.
+- **A hash identifies a file, and not a behaviour.** The model behind a name can change.

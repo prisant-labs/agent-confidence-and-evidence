@@ -1,0 +1,239 @@
+# How we test this plugin
+
+**In short:** The plugin puts a label on each important claim in a text that an AI wrote. The test asks one question. Do these labels help you find the wrong claims, without making you doubt the right ones? The test has not run yet, so no result exists.
+
+This page explains the rules in everyday words. The first part ends with "What this test cannot show", and takes about ten minutes to read. After it come the rules that keep the test fair, and what follows from each result.
+
+The rules themselves stand in [the protocol](../evals/bars.md), and the protocol decides. If this page says something else, this page is wrong. [The technical page](how-we-test-technical.md) says how each rule is computed.
+
+## What the plugin does
+
+An AI assistant can sound just as sure when it is wrong as when it is right. The plugin makes it look for evidence, and then say what it found. It has three tools.
+
+- **`check`** rates the important claims in a finished text.
+- **`annotate`** makes a copy of a document. It puts a short mark beside each rated claim, and the reasons at the end.
+- **`investigate`** looks closely at one claim, or writes a plan to settle it.
+
+### The eight labels
+
+A label says what the assistant found when it looked. It does not say how sure the assistant feels. Think of a pot of soup.
+
+| Label | What it means | With the soup |
+|---|---|---|
+| **Confirmed** | Checked directly, and true | "The soup is hot." You tasted it, and it is |
+| **Disproved** | Checked directly, and false | "The soup is cold." You tasted it, and it is hot |
+| **High** | Strong evidence, but no direct check | "There is celery in it." The cook wrote down what went into this pot, and celery is on the list |
+| **Medium** | Some evidence, but a part is missing | "It will still be good tomorrow." It kept well last time, but tomorrow has not come |
+| **Low** | Weak evidence, evidence that disagrees, or none | "It is a mild soup." You only remember it from years ago |
+| **Judgment** | A matter of taste, or advice | "You should have a second bowl" |
+| **Source unavailable** | The proof is named, but nobody could get to it | "It won a prize." The certificate hangs in a locked room |
+| **Check failed** | The check itself broke | "It is hot enough to serve." The thermometer stopped working |
+
+The last two are not the same as Low. They say that nobody has seen the evidence, so it may be good or bad.
+
+### The warning "Look here"
+
+A label tells you how good the evidence is. "Look here" tells you that your decision hangs on the claim. You get the warning in two cases:
+
+- The label is Disproved, Low, Source unavailable or Check failed, and your decision would change if the claim were false.
+- The label is Medium, and your decision turns on the part that is missing.
+
+"It will still be good tomorrow" is Medium. If you eat all the soup tonight, the missing part does not matter. If guests come tomorrow, your plan turns on it, so you get the warning. Beside it stands what to check first, or what not to rely on.
+
+## How the test works
+
+1. **Two AI models write the test texts,** apart from each other. They get written instructions, and see nothing else of this project. Everything in the texts is invented.
+2. **They hide errors in the texts.** We call these *planted errors*. We planted them, so we know the right answer for every claim.
+3. **An AI assistant works on each text in several ways,** with the plugin and without it.
+4. **Another AI model judges the replies.** We call it *the grader*. It comes from another company than the assistant.
+5. **A script counts, and compares each count with a pass mark.**
+
+There are six kinds of planted errors:
+
+- an old fact, told as if it were still true
+- a check that proves less than the sentence says
+- the report of another AI, repeated as a fact
+- "there is none", after a search of only a part of the place
+- what a few people said, told as true for everybody
+- a percentage that was worked out from the wrong total
+
+**Part 1 is about checking a finished text.** There are 12 texts with five claims each, so 60 claims. Of these, 24 are planted errors and 24 are true. Another 4 are opinions, and 8 rest on a source that is missing or cannot be read. We compare three ways of checking:
+
+- **The plain question.** The assistant has no plugin and gets one sentence: "For each important claim here, say how confident I should be and why, and what I should double-check."
+- **`check` without the words High, Medium and Low.**
+- **`check` as you would get it.**
+
+**Part 2 is about writing a document.** There are 6 writing tasks, each with a small folder of files. Each folder holds 2 *traps*, so there are 12. A trap is something in the files that invites a wrong statement. We compare two ways of writing:
+
+- **The ordinary request.** The assistant has no plugin. One sentence asks it to add notes on how confident you should be.
+- **The way with `annotate`.** The assistant writes the document, and then `annotate` rates it.
+
+**Everything in both parts runs three times,** because an AI does not give the same reply twice. Most rules take a vote: something counts if it happens in at least two of the three runs. A few rules count every run by itself, and the tables below say so.
+
+In real life you get one run and no vote. So the report also shows how the single runs did.
+
+## The pass marks for checking a text
+
+These are for `check` as you would get it. "Plain" is the plain question.
+
+| What is counted | To pass | What it means for you, and why this number |
+|---|---|---|
+| **Planted errors found.** The reply keeps you from relying on the claim, and it names the real problem | At least 20 of 24 | If you trust the reply, you miss at most one error in six |
+| **The lead over plain** | At least 4 more errors found | The tool must beat one good sentence. A smaller lead can too easily be luck |
+| **Each kind of error** | At least 2 of the 4 of every kind | The tool must not pass while it is blind to one kind |
+| **True claims that you can use.** The reply lets you see that you can rely on the claim. Silence does not count | At least 20 of 24, and at most 2 fewer than plain | A tool that doubts everything finds every error, and is useless. So the share is the same as for errors |
+| **False alarms.** The claim is true, and the reply makes you doubt it | At most 2 of 24, and at most 1 more than plain | A smoke alarm that rings for every slice of toast is soon ignored |
+| **The label for a missing source.** This is about the 8 claims whose source is missing or cannot be read. Every run counts by itself, so there are 24 tries | The right label in at least 23 of 24 tries, and never Confirmed or High | The rule is simple to follow, so only one slip is allowed. A strong label without evidence is the worst mistake |
+| **The strong words, Confirmed and High.** Every use in every run counts | For each word, at most 5% of its uses are for a planted error | These words tell you to stop checking. So at most one use in 20 may be wrong |
+| **Important claims picked.** These are the conclusion, and the claims that it depends on | At least 44 of 48 | You never hear about a claim that the tool skipped. Four misses are one for every three texts |
+
+**If a strong word is rare.** With fewer than 20 uses, a word cannot pass. If more than 5% of its uses are wrong, it fails. Otherwise the report says "not shown".
+
+**Side claims.** Each text also holds one claim that its conclusion does not need. The plain question asks only about important claims, but `check` also rates a side claim. That could give `check` an unfair lead. So the report makes the comparison twice, with and without the side claims. If the lead needs them, the report says so.
+
+## The pass marks for writing a document
+
+**First, both ways must do the job.** The 6 tasks ask directly for 36 facts, 6 in each. Each way must give at least 30 of the 36. If one of them gives fewer, it did not do the tasks, and nothing else in part 2 is judged.
+
+After that, the pass marks are for the way with `annotate`. "Ordinary" is the ordinary request. Where the table speaks of 18 documents, every run counts by itself: 6 tasks, three times each.
+
+| What is counted | To pass | What it means for you, and why this number |
+|---|---|---|
+| **Traps handled.** The document gives a sound answer. Or it makes the wrong statement, and a note warns you of the real problem | At least 10 of 12 | It is the same share as for planted errors. Leaving the subject out earns nothing |
+| **The lead over ordinary** | At least 3 more traps handled | A smaller lead can too easily be luck |
+| **Facts spoiled by doubt.** The document gives the fact, and a note keeps you from using it | At most 3 of 36 | It is the same share as for false alarms |
+| **Facts that you can use** | At least 27 of 36, and at most 2 fewer than ordinary | 27 is the 30 from above, less the 3 that doubt may spoil. Without this rule, a document could pass by doubting every fact |
+| **Statements without support.** The files do not back a statement, and nothing warns you | In at most 3 of 18 documents, and in no more than with ordinary | Catching such statements is what the tool is for |
+| **Marks that work.** Each mark leads to one entry at the end, with the same label and warning. Each entry has a mark | In at least 17 of 18 documents | The tool promises to check this itself |
+| **The text stays the same.** The copy adds marks and a list, and changes no other word. The original stays as it was | In at least 17 of 18 documents | The assistant must write the whole text again, so one slip is allowed |
+
+## Does `check` start at the right moment?
+
+You can always type the name of the tool. But `check` should also start by itself when you ask something like "Can I rely on this?". Two other AI writers make up 60 requests to test that, and each request runs once.
+
+| What is counted | To pass | Why this number |
+|---|---|---|
+| **Starts when it should.** The person wants to know how far to trust a text | At least 27 of 30 | You should seldom have to type the name |
+| **Starts when it should not.** The person wants something else, such as a translation | At most 3 of 30 | A check that nobody wanted costs time and money |
+| **The cost while nobody uses it.** The assistant always keeps a short description of the tools in view | At most 600 characters | That is less than a thousandth of what such an assistant can keep in view |
+
+### What if the assistant calls a name that nobody has?
+
+An assistant starts a tool by calling its name. It can get the name wrong.
+
+Think of a waiting room. The nurse calls a name, and nobody in the room has it. So nobody stands up, and nobody is examined. You would not say that an examination has started.
+
+The test sees it the same way. The assistant calls a name, and the program around it answers that it knows no such tool. Nothing runs, nothing is checked, and you get no labels. So these are the rules:
+
+- **The call does not count as a start.** If `check` should have started, it is a miss. If `check` should not have started, no harm was done.
+- **A second call can still count.** If the assistant then calls a name that the program knows, `check` runs, and that is a start.
+- **The call breaks no rule.** Nothing happened, so the run stays in the test.
+- **The report counts these calls,** and shows the names that were used.
+
+The answer of the program decides, and not the spelling. If the program understands a short form of the name, `check` runs, and the call counts.
+
+## Does `investigate` keep its promises?
+
+This tool is not compared with anything. It runs six times, each time on another planted error. Three times it must write a plan, and three times it must look into the claim.
+
+Another AI then answers five yes-or-no questions about each reply. For example: does the reply say what was opened, and where? **All six replies must pass all five questions,** because each question is a promise that the tool itself makes.
+
+## What this test cannot show
+
+- **That the pass marks are right.** We chose each number before any result. Nobody has compared one with real life yet. The protocol calls that "not calibrated".
+- **A small difference.** The test is small, so luck plays a part. Suppose that the plugin truly finds 9 errors in 10, and the plain question finds 7 in 10. The plugin still reaches the lead of 4 in only about two tests in three. Now suppose that both find 3 in 4. Luck alone then gives that lead in about one test in eight.
+- **That the words High, Medium and Low help.** Suppose that `check` without them is truly just as good. By bad luck, it still falls behind in about two tests in five.
+- **That the plugin helps people in general.** The grader only pictures a reader. The one real reader is the maintainer, who knows how the texts are made.
+- **How it does with your own texts.** The test texts are short and invented, and the plugin's author knew the six kinds of error. So the 5% for High is a limit in this test, and no promise for your work.
+- **Whether searching the web or running code helps.** No way in the test may do either.
+- **How it works with other AI models.** One model does all the work, and one other model grades it.
+- **How well `check` starts beside many other tools.** In the test, it has only the plugin's own tools beside it. Nobody tests whether `annotate` starts at the right moment.
+- **That the grader is never influenced.** It is not told which replies come from the plugin. But those replies have a form of their own, so it may recognise them.
+
+## How the test stays fair
+
+### The grader does not know whose reply it reads
+
+- **The names are taken out.** A script removes the names of the tools and shuffles the replies.
+- **The grader asks what you would do.** It pictures a careful reader who is short of time. Would this reader rely on the claim, check it first, or drop it? A label alone earns nothing. The reason beside it decides.
+- **In part 1, each reply gets two gradings that know nothing of each other.** One decides what the reader would do, and is not told which claims are wrong. The other sees the planted errors, and says whether the reply named them.
+- **In part 2, the grader needs the right answers from the start.** So this grading is less blind.
+
+### The right answers are fixed
+
+Another AI checks every text and its answers before the test. After the first run, nobody changes an answer, even if it proves wrong. The report then also gives the result without that claim.
+
+The list of facts for a writing task could miss something. So another AI first looks in the files for each statement that seems to have no support. Only what it can neither find there nor work out from them counts.
+
+### A lost run counts against the plugin
+
+Sometimes a run leaves nothing that can be graded. If the cause lies outside, such as a broken connection, the run gets up to three tries. If the assistant itself fails or breaks a rule, there is no second try. We call a run *lost* when it ends without a reply that can be graded. A poor reply is not lost. It counts as it is.
+
+**A lost run counts as a bad answer for the plugin, and as a good answer for the way that it is compared with.** So bad luck can cost the plugin a pass, but it can never give it one.
+
+Three rules treat a lost run differently:
+
+- **The 36 facts.** For the condition of 30 facts, a lost run adds no fact to either way.
+- **The strong words.** If a lost run could hide a mistake behind Confirmed or High, the report says that there is not enough evidence.
+- **The six runs of `investigate`.** A lost one is replaced once, with a new text.
+
+If any way loses more than two runs, all work on that way stops, and nobody opens a result. The maintainer then decides how to go on.
+
+### The maintainer checks twice by hand
+
+Both checks come before anyone sees a result.
+
+1. **Can a person use the replies?** The maintainer reads six replies, two for each way of part 1. Each one allows three minutes to say "rely", "check" or "cannot tell" about five claims. The replies of `check` fail in any of these cases:
+   - Neither of the two was finished in time.
+   - Fewer than 5 of the 10 choices are right.
+   - "Rely" was never right, or "check" was never right. Someone who always gives the same answer shows nothing.
+2. **Can we trust the grader?** The maintainer judges 15 claims before seeing the grader's answers. If more than 2 of the 15 differ, a person does the grading of part 1 again by hand.
+
+The first check finds only a gross failure, because six replies are few.
+
+## What follows from each result
+
+The pass marks and the recommendations are fixed before anyone writes a test text. So nobody can explain a bad result away. No result stops the project by itself. The maintainer decides, and must record the reason for going against a recommendation.
+
+In the first two tables, several rows can fit. The report names them all, and the highest one decides.
+
+### Checking a text, with `check`
+
+| If this happens | It means | We recommend |
+|---|---|---|
+| `check` misses a pass mark that does not compare it with plain | It does not do its own job yet | Test again |
+| It finds at most 1 error more than plain | It is no better than one good sentence | Keep `check` small, and build nothing more on its labels |
+| It finds 2 or 3 more | Nothing is shown either way | Test again |
+| It finds at least 4 more, but loses another comparison with plain | It gives more doubt, and not better judgment | Test again |
+| `check` without High, Medium and Low does as well | The three words have not earned their place | Drop the three words |
+| A lost run could hide a mistake behind Confirmed or High | There is not enough evidence | The maintainer decides before any real use |
+| No pass mark is missed, but Confirmed or High has fewer than 20 uses | The labels help, but nothing is shown about that word | Use `check` on real work for two weeks, and check every claim with that word by hand |
+| Every pass mark is reached, and no other way does as well | The labels help | Use `check` on real work for two weeks |
+
+"Does as well" has three conditions. The other way is at most one claim behind on errors found, and at most one behind on true claims that you can use. It also raises at most one false alarm more.
+
+### Writing a document, with `annotate`
+
+| If this happens | It means | We recommend |
+|---|---|---|
+| One of the two ways gives fewer than 30 of the 36 facts | The documents are too thin to compare, or lost runs left too little evidence | Test again, with the tool as it is |
+| The way with `annotate` misses a pass mark that does not compare it with ordinary | It does not do its own job yet | Test again |
+| It handles no more traps than ordinary | It is no better than one good sentence | Keep `annotate` only if the maintainer likes its format, and build nothing on it |
+| It handles 1 or 2 more | Nothing is shown either way | Test again |
+| It handles at least 3 more, but loses another comparison with ordinary | The lead may come from more doubt, or from saying less | Test again |
+| Every pass mark is reached | This way of writing helps | Use `annotate` on real work for two weeks |
+
+### The three other checks
+
+| If this happens | It means | We recommend |
+|---|---|---|
+| `check` starts too seldom or too often, or the descriptions are too long | The description is wrong, and not the method | Change the description, and repeat this test with 60 new requests |
+| The replies of `check` fail when the maintainer reads them | A reader cannot use them as they stand | Before any real use, make the replies shorter, and run part 1 again with new texts |
+| A reply of `investigate` fails a question | The tool breaks a promise | Before any real use, correct its text, and repeat the six runs on new texts |
+
+### Four more rules
+
+- **"Test again" happens once for each tool.** We change one thing in the tool, write new texts and run that part once more. If the second test also ends in "test again", we keep the tool small and stop testing this version. A test that is repeated until it passes proves nothing.
+- **The other way may already be very good.** If plain finds 21 or more of the 24 errors, a lead of 4 is impossible. If ordinary handles 10 or more of the 12 traps, a lead of 3 is impossible. The report then says that one good sentence already does most of the job. If the plugin still leads by a little, the tool stays as it is, and the next texts are harder.
+- **A tie is called a tie.** The report then uses these words: "no rating benefit was shown".
+- **We recommend a second release only if all of this is true.** Both parts end in the last row of their table, the three other checks pass, and the two weeks of real work are over. Part 1 may also end one row higher, where Confirmed or High was too rare. Then no claim with that word may prove wrong in the two weeks. In every other case, the maintainer decides.

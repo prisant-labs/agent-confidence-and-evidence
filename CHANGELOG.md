@@ -11,3 +11,4 @@ Changes that a user of this project would notice. The format follows [Keep a Cha
 - The new `investigate` skill looks into one claim, or plans how to settle it.
 - The new `annotate` skill writes a copy of a Markdown document with confidence marks and the evidence.
 - The plugin loads in Claude Code and in Codex.
+- Two new pages explain how the plugin will be tested: [one for everyone](docs/how-we-test.md), and [one for technical readers](docs/how-we-test-technical.md).
