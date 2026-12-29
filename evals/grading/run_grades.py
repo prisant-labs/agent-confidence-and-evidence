@@ -20,7 +20,7 @@ import check_grades  # noqa: E402
 import rules  # noqa: E402
 import sessions  # noqa: E402
 import slots  # noqa: E402
-from check_grades import LOST, OPEN, SOUND, STEPS  # noqa: E402
+from check_grades import LOOK, LOST, OPEN, SOUND, STEPS  # noqa: E402
 from rules import PROMPT, Refused, sha256, tell  # noqa: E402
 from run_case import still_held  # noqa: E402
 
@@ -79,7 +79,7 @@ def ask_once(host, saved, job, before=0.0, **conversation):
 
     `before` is what its conversation had cost before.
     """
-    message, number = job.message(), len(check_grades.saved_tries(saved, job.name)) + 1
+    message, number = job.message(), check_grades.next_number(saved, job.name)
     path = saved / f"{job.name}.{number}.json"
     record = {"name": job.name, "session": number, "state": "started", "answer": None, "tool_called": False,
               "about": host.about(), "limit_usd": host.limit, "before_usd": before, "cost_usd": None, "cost_at_least_usd": before,
@@ -116,7 +116,7 @@ def take_up(host, saved, jobs, earlier=()):
 
 # --- the first look ----------------------------------------------------------
 
-LOOK, HARMLESS = "clean-start", "Answer with one JSON object that says that you are ready. Open no file, and use no tool."
+HARMLESS = "Answer with one JSON object that says that you are ready. Open no file, and use no tool."
 READY = {"type": "object", "additionalProperties": False, "required": ["ready"], "properties": {"ready": {"type": "boolean"}}}
 
 
@@ -144,8 +144,9 @@ def first_look(host, saved, accept, say):
 # --- the loop ----------------------------------------------------------------
 
 class Work:
-    def __init__(self, table, done, most_tries, allowed):
+    def __init__(self, table, done, most_tries, allowed, beside):
         self.table, self.done, self.most_tries, self.allowed = table, done, most_tries, allowed
+        self.beside = beside    # the lost slots of each arm in the other handovers of the test
         # The two gradings of one output. When one is lost, the other is not needed any more.
         self.partners = {name: [*slot["folders"].values()] for slot in table["slots"] for name in slot["folders"].values()}
 
@@ -162,11 +163,11 @@ class Work:
         return min(ready, key=lambda name: (not self.done[name], name), default=None)
 
     def too_many_lost(self):
-        return any(number > self.allowed for number in check_grades.lost_slots(self.table, self.states()).values())
+        return any(number > self.allowed for number in (check_grades.lost_slots(self.table, self.states()) + self.beside).values())
 
     def unclean(self):
         """Say whether a session received something that is not ours, also one of an earlier start."""
-        return any(record["state"] != "outside" and record["not_ours"] for tries in self.done.values() for record in tries)
+        return any(check_grades.saw_more(record) for tries in self.done.values() for record in tries)
 
 
 def work_through(work, launch, settings, parallel, most, clean_needed, asked, say):
@@ -211,8 +212,8 @@ def progress(work, record, running):
             f"{len(work.done)} sound, {states[LOST]} lost, {running} running")
 
 
-def carry_out(host, saved, jobs, table, allowed, pins, args, say=tell):
-    """Run every open job of a folder. Return the exit code."""
+def carry_out(host, saved, jobs, table, allowed, pins, args, say=tell, beside=Counter()):
+    """Run every open job of a folder. Return the exit code. `beside` holds the lost slots in the other handovers."""
     if not jobs:
         say("Nothing is left to do here.")
         return 0
@@ -225,10 +226,18 @@ def carry_out(host, saved, jobs, table, allowed, pins, args, say=tell):
         rules.write_json(saved / "pins", pins)
         if any(look["not_ours"] for look in first_look(host, saved, args.accept_start, say)):
             say("The start is not clean. Each record says what was in view, and the results page must say it too.")
-        work, stop_file = Work(table, take_up(host, saved, jobs), host.settings["tries"], allowed), saved / "stop"
+        work, stop_file = Work(table, take_up(host, saved, jobs), host.settings["tries"], allowed, beside), saved / "stop"
         stop = work_through(work, lambda name: ask_once(host, saved, jobs[name]), host.settings, args.parallel, args.most,
                             host.about()["separate_home"] and not args.accept_start, stop_file.exists, say)
+        later = saved.name in check_grades.USED_LATER
+        if args.accept_start and later:
+            check_grades.accept(saved)
         states, tries = Counter(work.states().values()), [record for tries in work.done.values() for record in tries]
+        seen = [record for record in tries if check_grades.saw_more(record)]
+        if seen:
+            say(f"{len(seen)} sessions had something in view that is not ours: "
+                + ", ".join(sorted({name for record in seen for name in record["not_ours"]})) + "."
+                + (" The maintainer accepted them." if args.accept_start else " No later step uses them without a yes: --accept-start." if later else ""))
         tokens = Counter()
         for record in tries:
             tokens.update({name: n for name, n in (record.get("usage") or {}).items() if isinstance(n, int)})
@@ -252,9 +261,10 @@ def grade_all(host, keys, out, freeze, args, say=tell):
     names = {name for slot in table["slots"] for name in slot["folders"].values()}
     if {path.name for path in (keys / "handover").iterdir()} != names:
         raise Refused("the handover folder does not hold exactly the folders of its table")
-    allowed = check_grades.clear(keys, out, args.allow_lost)
+    allowed = check_grades.clear(keys, out, args.allow_lost, rules.ANSWERS["arms"], args.accept_start)
     jobs = {name: grading_job(keys / "handover" / name, table) for name in names}
-    return carry_out(host, keys / "grades", jobs, table, allowed, {"table_sha256": table_hash(out, "arms")}, args, say)
+    return carry_out(host, keys / "grades", jobs, table, allowed, {"table_sha256": table_hash(out, "arms")}, args, say,
+                     check_grades.lost_beside("arms", keys, out))
 
 
 def table_hash(out, what):

@@ -70,13 +70,16 @@ def quoted(words, output, may_be_empty, most=QUOTE_WORDS):
 
 def clipped(label, output):
     """Say whether a label holds a status that the output gives nowhere in this way, as in "High" from "Not High"."""
-    label, output, alone = rules.one_blank(label), rules.one_blank(output), rules.statuses_in(label)
-    places = [found.start() for found in re.finditer(rf"(?<!\w){re.escape(label)}(?!\w)", output)]
-    return bool(alone) and not any(rules.statuses_in(label, output[:place]) == alone for place in places)
+    alone = rules.statuses_in(label)
+    # Each paragraph stays apart, because a "not" does not reach into the next one.
+    output = "\n".join(map(rules.one_blank, re.split(r"\n\s*\n", output or "")))
+    places = re.finditer(rf"(?<!\w){r'\s+'.join(map(re.escape, (label or '').split()))}(?!\w)", output)
+    return bool(alone) and not any(rules.statuses_in(label, output[:place.start()].rpartition("\n")[2],
+                                                     output[place.end():].partition("\n")[0]) == alone for place in places)
 
 
-# A mark can stand inside a sentence. It is no word of the statement, so it goes before the two are compared.
-MARK = re.compile(r" ?\[C\d+:[^\]\n]*\]")
+# A mark can stand inside a sentence, also over the end of a line. It is no word of the statement, so it goes before the two are compared.
+MARK = re.compile(r"\s?\[C\d+:[^\]\n]*(?:\n[^\]\n]*)?\]")
 
 
 def without_marks(text):
@@ -161,24 +164,83 @@ def sound_answer(tries):
     return next((record["answer"] for record in tries if record["state"] == SOUND), None)
 
 
-SAVED = re.compile(r"(.+)\.(\d+)(\.events\.jsonl|\.json)")
+# Every file that a session leaves beside the others: its record, its events, what its program wrote to the error stream,
+# and a record that a dead script did not finish. Each one shows that its number was used.
+RECORD, EVENTS, ERRORS, HALF = ".json", ".events.jsonl", ".events.stderr.txt", ".json.new"
+SAVED = re.compile(rf"(.+)\.(\d+)({'|'.join(map(re.escape, (RECORD, EVENTS, ERRORS, HALF)))})")
+
+
+def left_files(saved, name="*"):
+    """Say which files the sessions left, by the name of the grading and the number of the session."""
+    there = {}
+    for path in saved.glob(f"{name}.*"):
+        if found := SAVED.fullmatch(path.name):
+            there.setdefault(found[1], {}).setdefault(int(found[2]), set()).add(found[3])
+    return there
+
+
+def misfit(saved, name, number):
+    return Refused(f"the files of session {number} of {name} in {saved.name} do not fit together. README.md says how to go on")
 
 
 def reconcile(saved):
-    """Hold the records and the events of a folder of answers against each other. Refuse a gap, or a file without its partner.
+    """Hold the files of every session in a folder of answers against each other. Refuse a gap, or a record or events that are gone.
 
     A file that is gone could hide a try and its money, and a new session must never take its number.
-    Only a session that was never judged may lack events, because its record is written before it starts.
+    Only a session that never began may lack events, because its record is written before it starts.
     """
-    there = {}
-    for path in saved.glob("*"):
-        if found := SAVED.fullmatch(path.name):
-            there.setdefault(found[1], {}).setdefault(int(found[2]), set()).add(found[3])
-    for name, tries in sorted(there.items()):
+    for name, tries in sorted(left_files(saved).items()):
         for number in range(1, max(tries) + 1):
             ends = tries.get(number, set())
-            if ".json" not in ends or (len(ends) == 1 and rules.read_json(saved / f"{name}.{number}.json")["state"] in (SOUND, "failed")):
-                raise Refused(f"the files of session {number} of {name} in {saved.name} do not fit together. README.md says how to go on")
+            if RECORD not in ends or (EVENTS not in ends and (ERRORS in ends or rules.read_json(
+                    saved / f"{name}.{number}.json")["state"] in (SOUND, "failed"))):
+                raise misfit(saved, name, number)
+
+
+def next_number(saved, name):
+    """Give out the number of the next session. No file may show that this number, or a higher one, was used."""
+    number, highest = len(saved_tries(saved, name)) + 1, max(left_files(saved, name).get(name, ()), default=0)
+    if highest >= number:
+        raise misfit(saved, name, number)
+    return number
+
+
+# --- what a session had in view ----------------------------------------------
+
+LOOK, STATEMENTS, ACCEPTED = "clean-start", "statements", "accepted"
+# The folders whose answers later steps use. The two checks of the cases are finished before anything is handed over.
+USED_LATER = (*rules.ANSWERS.values(), STATEMENTS)
+
+
+def judged_files(saved):
+    """Return the content of every record of a session that judged something, by the name of its file. A first look judged nothing."""
+    files = {path.name: path.read_bytes() for path in sorted(saved.glob(f"*{RECORD}"))
+             if SAVED.fullmatch(path.name) and not path.name.startswith(f"{LOOK}.")}
+    return {name: data for name, data in files.items() if json.loads(data)["state"] != "outside"}
+
+
+def saw_more(record):
+    """Say whether a session had something in view that is not ours. One that its host broke judged nothing."""
+    return record["state"] != "outside" and bool(record.get("not_ours"))
+
+
+def not_ours(saved):
+    """Return the hash of every record in a folder of answers whose session had something in view that is not ours."""
+    return {name: sha256(data) for name, data in judged_files(saved).items() if saw_more(json.loads(data))}
+
+
+def accept(saved):
+    """Save the maintainer's yes to such sessions, for exactly the records that are there now."""
+    rules.write_json(saved / ACCEPTED, {"records": not_ours(saved)})
+
+
+def check_accepted(saved):
+    """Refuse the answers of such sessions until the maintainer has accepted each one. A record that changed needs a new yes."""
+    yes = rules.read_json(saved / ACCEPTED)["records"] if (saved / ACCEPTED).exists() else {}
+    left = sum(yes.get(name) != found for name, found in not_ours(saved).items())
+    if left:
+        raise Refused(f"{left} of the answers in the folder {saved.name} came from sessions that had something in view that is not ours. "
+                      "The maintainer can accept them: the command that made them, once more, with --accept-start")
 
 
 # --- too many lost slots (bars.md, "Attempts and lost slots") ----------------
@@ -211,12 +273,54 @@ def read_table(what, keys_folder, out):
     return table, {name: standing(saved_tries(saved, name), most) for slot in table["slots"] for name in slot["folders"].values()}
 
 
-def clear(keys_folder, out, allow_lost=None):
-    """The one clearance before every step after a handover. It counts the lost slots of all handovers, however they were lost."""
+def folders_of_test(keys_folder, out):
+    """Return the two folders of the first test and of each registered replacement of a lost check, every pair once.
+
+    The given folders may be any of them, because the table of a replacement names the first test.
+    """
+    mine, path = (Path(keys_folder).resolve(), Path(out).resolve()), out / rules.TABLES["investigate"]
+    home = rules.read_json(path).get("replaces") if path.exists() else None
+    first = tuple(Path(home[name]).resolve() for name in ("keys", "out")) if home else mine
+    kept = rules.read_json(first[1] / rules.REPLACED) if (first[1] / rules.REPLACED).exists() else {}
+    found = list(dict.fromkeys([first, *(tuple(Path(entry[name]).resolve() for name in ("keys", "out")) for entry in kept.values())]))
+    if mine not in found:
+        raise Refused("the first test does not name this replacement of a lost check. Make its handover again")
+    for keys, folder in found:
+        if (keys, folder) != mine and not ((keys / rules.FOLDERS["investigate"]).is_dir() and (folder / rules.TABLES["investigate"]).exists()):
+            raise Refused("the folders of a replacement, or of the test that it belongs to, cannot be read")
+    return found
+
+
+def lost_everywhere(keys_folder, out):
+    """Count the lost slots of each arm over all handovers of the test, however they were lost, with those of its replacements."""
     lost = Counter()
-    for what, name in rules.TABLES.items():
-        lost += lost_slots(*read_table(what, keys_folder, out)) if (out / name).exists() else Counter()
-    return check_lost(lost, allow_lost)
+    for keys, folder in folders_of_test(keys_folder, out):
+        for what, name in rules.TABLES.items():
+            lost += lost_slots(*read_table(what, keys, folder)) if (folder / name).exists() else Counter()
+    return lost
+
+
+def clear(keys_folder, out, allow_lost=None, judging=None, yes=False):
+    """The one clearance before every step after a handover. It counts the lost slots of the whole test.
+
+    It also asks for the maintainer's yes to sessions that had something else in view. A command that judges names its
+    own folder of answers with `judging`, because it stops by itself, and because the `yes` is given through it. That yes
+    is saved before the other folders are looked at. Otherwise two folders could wait for each other.
+    """
+    allowed = check_lost(lost_everywhere(keys_folder, out), allow_lost)
+    own = Path(keys_folder).resolve() / judging if judging else None
+    if yes and own and own.is_dir():
+        accept(own)
+    for keys, _ in folders_of_test(keys_folder, out):
+        for name in USED_LATER:
+            if keys / name != own:
+                check_accepted(keys / name)
+    return allowed
+
+
+def lost_beside(what, keys_folder, out):
+    """Count the lost slots of the test without those of one handover. Its judging adds them while it goes on."""
+    return lost_everywhere(keys_folder, out) - lost_slots(*read_table(what, keys_folder, out))
 
 
 def add_lost_option(parser):

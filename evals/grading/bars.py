@@ -354,8 +354,9 @@ def misses(bars, against):
 
 
 def does_as_well(other, tested):
-    """Within one claim of the Statuses arm, or better, on flagged defects and on right approvals."""
-    return all(tested[name].items - other[name].items <= 1 for name in ("flagged", "approved"))
+    """Within one claim of the Statuses arm, or better: flagged defects, right approvals, and accurate claims marked down by mistake."""
+    return (all(tested[name].items - other[name].items <= 1 for name in ("flagged", "approved"))
+            and other["marked_down"].items - tested["marked_down"].items <= 1)
 
 
 def read_part_1(tested, plain, no_levels):

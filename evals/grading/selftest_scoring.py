@@ -7,6 +7,7 @@ import itertools
 import random
 import sys
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -269,6 +270,46 @@ def strong_baselines(root):
     expect(reading.rows == (3,) and reading.strong_baseline and reading.lead == 2, reading)
 
 
+def levels_stay_against_false_alarms(root):
+    """Statuses and No levels both flag 20 defects and approve 20 claims. What they do with the other four claims decides."""
+    def rows(silent=(), wrong=(), own_wrong=(), plain_wrong=()):
+        """The first two name what No levels does with the last accurate claims, and the others what Statuses and Plain do."""
+        runs, last = perfect_runs(), ACCURATE[:4]
+        for arm, number in (("statuses", 4), ("no-levels", 4), ("plain", 8)):
+            unflag(runs, arm, number)
+            vary(runs, arm, last, reader_action="none" if arm == "statuses" else "unclear")
+        for arm, items, action in (("no-levels", silent, "none"), ("no-levels", wrong, "check-first"),
+                                   ("statuses", own_wrong, "check-first"), ("plain", plain_wrong, "check-first")):
+            vary(runs, arm, items, reader_action=action)
+        found, _, reading = read_1(runs)
+        expect([found[arm]["flagged"].items for arm in PART_1] == [16, 20, 20], found)
+        expect([found[arm]["approved"].items for arm in PART_1] == [20, 20, 20], found)
+        expect(found["no-levels"]["marked_down"].items == len(wrong), found["no-levels"]["marked_down"])
+        return reading.rows
+    # Statuses says nothing about the four, and No levels marks them down. Four false alarms more, so the levels stay.
+    expect(rows(wrong=ACCURATE[:4]) == (7,), rows(wrong=ACCURATE[:4]))
+    # One more is allowed, and two are not. Silence and unclear advice are no false alarm.
+    expect(rows(wrong=ACCURATE[:1]) == (4,) and rows(wrong=ACCURATE[:2]) == (7,) and rows(silent=ACCURATE[:4]) == (4,), "the edge")
+    # Fewer is better: an arm with two false alarms less does as well. And the allowance counts from those of Statuses.
+    expect(rows(own_wrong=ACCURATE[:2], plain_wrong=ACCURATE[:1]) == (4,), "fewer false alarms count against the arm")
+    expect(rows(wrong=ACCURATE[:3], own_wrong=ACCURATE[:2], plain_wrong=ACCURATE[:1]) == (4,), "the allowance")
+
+
+def the_plain_prompt_is_never_as_good_in_the_last_row(root):
+    """When every bar passes, Plain flags four defects fewer or more. So it never does as well there, whatever its false alarms are."""
+    found, passes = read_1(clean_pass())[0], 0
+
+    def with_items(arm, **items):
+        return {**found[arm], **{name: replace(found[arm][name], items=number) for name, number in items.items()}}
+    for mine, flagged, approved, down in itertools.product((20, 22, 24), range(25), (0, 20, 21, 22, 24), range(5)):
+        tested, plain = with_items("statuses", flagged=mine, marked_down=1), with_items("plain", flagged=flagged, approved=approved, marked_down=down)
+        all_bars, reading = bars.read_part_1(tested, plain, with_items("no-levels", flagged=0))
+        if all(one.state == PASSED for one in all_bars):
+            passes += 1
+            expect(mine - flagged >= 4 and not bars.does_as_well(plain, tested) and reading.rows == (7,), (mine, flagged, approved, down))
+    expect(passes > 100, passes)
+
+
 # --- the documents and their facts -------------------------------------------
 
 def documents_have_bars(root):
@@ -457,6 +498,43 @@ def marks_and_labels(root):
                           ("cannot be rated High", set()), ("isn't High", set()), ("not a High, but Medium", {"Medium"}),
                           ("Source  unavailable", {"Source unavailable"}), ("not checked. High", {"High"})):
         expect(rules.statuses_in(label) == wanted, (label, rules.statuses_in(label)))
+    # A word of time may stand between the "not" and the status. Without a "not" before it, it denies nothing.
+    for words in ("currently", "presently", "at present", "at the moment", "right now", "for now", "today", "as of today", "so far",
+                  "still", "any longer", "anymore", "currently rated as", "(currently)", "yet, as of now,", "at this time", "been"):
+        for label, wanted in ((f"Not {words} High", set()), (f"{words} High", {"High"}), (f"not checked {words}. High", {"High"})):
+            expect(rules.statuses_in(label) == wanted, (label, rules.statuses_in(label)))
+    # A "not" reaches every status after it in its clause, whatever words stand between.
+    wrong = [(label, found) for label, wanted in (
+        *((label, set()) for label in (
+            "Not necessarily High", "Not actually Confirmed", "Not considered High", "Hardly High", "Never High", "No longer Confirmed",
+            "This claim cannot, so far, be called High", "It doesn't reach High", "It doesn\u2019t reach High", "listed without being Confirmed",
+            "Not by any of the three sources that we read Confirmed", "Neither High nor Confirmed", "neither Confirmed nor High",
+            "nor High", "not High or Confirmed", "not High/Confirmed", "not either High or Confirmed", "not (High or Confirmed)",
+            # A comma goes on only in a list of statuses that ends in "or" or "nor".
+            "not High, Medium or Low", "not **High**, **Medium**, or **Low**", "neither High, Medium nor Low", "not High, or Confirmed",
+            "not Confirmed, Disproved, High, Medium, Low, Judgment, Source unavailable or Check failed")),
+        # Here the clause ends. Each of these signs and words ends it.
+        ("Not High, but Medium", {"Medium"}), ("Not High but Medium", {"Medium"}), ("Not High, yet Medium", {"Medium"}),
+        ("Not High, instead Medium", {"Medium"}), ("Not High, so Medium", {"Medium"}), ("Not High, rather Medium", {"Medium"}),
+        ("not High, but Medium or Low", {"Medium", "Low"}), ("Not High; Medium", {"Medium"}), ("Not High - Medium", {"Medium"}),
+        ("Not High \u2013 Medium", {"Medium"}), ("Not High\u2014Medium", {"Medium"}), ("Not Confirmed. High", {"High"}),
+        ("Neither. High or Low", {"High", "Low"}), ("Not yet: High", {"High"}), ("Not rated in this pass: High", {"High"}),
+        ("High (not Confirmed)", {"High"}), ("Not rated (one source) High", {"High"}), ("not yet dated [C1: High]", {"High"}),
+        ("Could not open the log \u00b7 Low", {"Low"}), ("I could not check the date, so Medium", {"Medium"}), ("| not opened | High |", {"High"}),
+        ("not checked, High or Low", {"High", "Low"}), ("Neither High nor Confirmed, but Low", {"Low"}),
+        # "Without" denies only the status right behind it, and "and" goes on only with a status. A lost label could hide a wrong High.
+        ("Without a second source it is Medium", {"Medium"}), ("Without a date in the file this is High", {"High"}),
+        ("I did not find the file and rate it Low", {"Low"}), ("It did not contradict the claim and stays High", {"High"}),
+        ("without High", set()), ("not both High and Confirmed", set()), ("not High and not Confirmed", set()),
+        # The second status after a plain comma is most often the corrected one, so the claim keeps it.
+        ("Not High, Medium", {"Medium"}),
+        # A status before the "not", and labels without one.
+        ("High, not Confirmed", {"High"}), ("High, not Confirmed or Medium", {"High"}), ("Low, and neither High nor Confirmed", {"Low"}),
+        ("High and not only one source", {"High"}), ("Not only High", {"High"}), ("Medium or Low", {"Medium", "Low"}),
+        ("LOOK HERE \u00b7 Low \u00b7 inferred \u00b7 premise", {"Low"}), ("No level: Judgment", {"Judgment"}), ("Normal or High", {"High"}),
+        ("Source unavailable", {"Source unavailable"}), ("Check failed", {"Check failed"}), ("nothing High", {"High"}), ("a note: High", {"High"}))
+        if (found := rules.statuses_in(label)) != wanted]
+    expect(not wrong, ("the reach of a not", len(wrong), wrong))
     # The second row holds two lists that a real grader gave.
     for labels, status, words in (([], None, set()), (["Low", "High"], "Low", {"Low", "High"}), (["so so", "High"], "High", {"High"}),
                                   (["LOOK HERE", "Check failed"], "Check failed", {"Check failed"}),
@@ -549,9 +627,34 @@ def usable_marks(root):
         "another entry in a numbered list": (good + "1. **C1 · High:** x\n", False),
         "another entry deeper in the list": (good + "    - **C1 · High:** x\n", False),
         "another entry without bold": (good + "- C1 · High: x\n", False), "another entry in a table": (good + "| C1 | High |\n", False),
-        "an entry with its inner lines": (good + "    - **Next:** ask about C1.\n\nNot rated in this pass (1): C1 again.\n", True)}
-    for name, (text, wanted) in cases.items():
-        expect(score.usable_marks(text) == wanted, name)
+        "an entry with its inner lines": (good + "    - **Next:** ask about C1.\n\nNot rated in this pass (1): C1 again.\n", True),
+        # Up to three blanks may stand before the fence of a code block, at its begin and at its end. Four open none.
+        "an entry in a fence after two blanks": (good.replace("- **C1", "  ~~~\n- **C1") + "  ~~~\n", False),
+        "an entry in a fence after three blanks": (good.replace("- **C1", "   ```text\n- **C1") + "```\n", False),
+        "a hidden entry in such a fence beside the visible one": (good + "  ~~~\n- **C1 · High:** x\n   ~~~\n", True),
+        "text behind such a fence": (good.replace("Text", "```\ncode\n  ```\nText"), True),
+        "four blanks open no fence": (good.replace("- **C1", "    ~~~\n- **C1") + "    ~~~\n", True),
+        # A closing fence has the same sign, at least as often as the opening one, and nothing but blanks behind it.
+        "an entry behind a language name in an open block": (good.replace("- **C1", "```\n```python\n- **C1") + "```\n", False),
+        "a hidden entry behind such a line, beside the visible one": (good + "~~~\n~~~ text\n- **C1 · High:** x\n~~~\n", True),
+        "a block that such a line does not end": ("```\n```python\n" + good, False),
+        "a fence that is too short": (good.replace("- **C1", "````\n```\n- **C1") + "````\n", False),
+        "a fence of the other sign": (good.replace("- **C1", "~~~\n```\n- **C1") + "~~~\n", False),
+        "a fence after four blanks": (good.replace("- **C1", "```\n    ```\n- **C1") + "```\n", False),
+        "text behind a block with a language name": (good.replace("Text", "```python\ncode\n```\nText"), True),
+        "another entry behind such a block": (good + "```python\ncode\n```\n- **C1 · High:** x\n", False),
+        "text behind a longer fence with blanks": (good.replace("Text", "```\ncode\n`````  \nText"), True),
+        "a block with a language name and no end": ("```python\n" + good, False),
+        # An entry needs no sign of a list to contradict another one. A sentence that only mentions a number is none.
+        "another entry without a sign": (good + "\nC1 · High: x\n", False),
+        "another entry without a sign, after blanks": (good + "    C1 · LOOK HERE · High · x: y\n", False),
+        "another entry with a colon": (good + "\nC1: High\n", False), "another entry with a dash": (good + "\nC1 - LOOK HERE - Low\n", False),
+        "a new number without a sign": (good + "\nC2 · Low: x\n", False),
+        "a sentence that begins with a number": (good + "\nC1 needs a look. C1, too: ask for the count.\nC1 is High up in the text.\n", True),
+        "a sentence with a colon": (good + "\nC1: ask for the count first.\n", True),
+        "a sentence with a dash": (good + "\nC1 - the only one - needs a look.\n", True)}
+    wrong = [name for name, (text, wanted) in cases.items() if score.usable_marks(text) != wanted]
+    expect(not wrong, wrong)
 
 
 CHECKS = {
@@ -569,6 +672,8 @@ CHECKS = {
     "scoring: the lead by majority and over single runs": two_leads_can_differ,
     "scoring: a lead that notes alone bring": notes_can_hold_the_whole_lead,
     "scoring: strong baselines": strong_baselines,
+    "scoring: the levels stay against false alarms": levels_stay_against_false_alarms,
+    "scoring: the Plain prompt never does as well in the last row": the_plain_prompt_is_never_as_good_in_the_last_row,
     "scoring: the bars for documents": documents_have_bars,
     "scoring: thin documents are not read": thin_documents_are_not_read,
     "scoring: a loss cannot open the comparison": a_loss_cannot_open_the_comparison,

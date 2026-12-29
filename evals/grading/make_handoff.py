@@ -22,11 +22,10 @@ import check_grades  # noqa: E402
 import rules  # noqa: E402
 import run_batch  # noqa: E402
 import slots  # noqa: E402
-from rules import DEFECTS, FOLDERS, REPO, TABLES, Refused, tell  # noqa: E402
+from rules import DEFECTS, FOLDERS, REPLACED, REPO, TABLES, Refused, tell  # noqa: E402
 from judge import read_stream  # noqa: E402
 from run_case import hash_files, names_found, sha256  # noqa: E402
 
-REPLACED = "replaced-checks.json"
 # Every file and folder gets this one time: 1 January 2026, 00:00 UTC.
 ONE_TIME = 1767225600
 
@@ -233,6 +232,9 @@ def make(what, cases, keys_folder, out, frozen, hash_file, allow_lost=None, repl
              "keys_sha256": sha256((keys_folder / slots.HASH_LIST).read_bytes()),
              "cases_sha256": listed, "handed_sha256": {name: hash_files(files) for name, files in sorted(folders.items())},
              "slots": sorted(entries, key=lambda entry: (entry["case"], entry["arm"], entry["run"]))}
+    if replaces:
+        # So the judging of a replacement can count the losses of the first test too.
+        table["replaces"] = {"keys": str(replaces[0]), "out": str(replaces[1])}
     path = out / TABLES[what]
     if path.exists() and rules.read_json(path) != table:
         raise Refused("the output folder holds the table of another handover")

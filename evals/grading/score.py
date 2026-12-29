@@ -8,6 +8,7 @@ The rules stand in bars.py. This script reads the files and writes the report.
 """
 import argparse
 import csv
+import json
 import re
 import sys
 from collections import Counter, defaultdict
@@ -35,16 +36,19 @@ WORDS = "|".join(STATUSES)
 MARK = re.compile(rf"\[C(\d+): ({WORDS})(, look here)?\]")
 ENTRY = re.compile(rf"^- \*\*C(\d+)( · LOOK HERE)? · ({WORDS})(?=[ :])", re.M)
 # What looks like a mark or an entry, whatever stands in it. An entry begins with a sign of a list or a table, or with emphasis.
+# Without one, the number is followed by the point of an entry, or by another separator and a status. So a sentence is no entry.
 ANY_MARK = re.compile(r"\[C\d+:[^\]\n]*\]")
-ANY_ENTRY = re.compile(r"^[ \t]*(?:(?:[-*+>|]|\d+[.)]|#+)[ \t]*[*_`\[(]*|[*_`\[(]+)C\d+\b", re.M)
+ANY_ENTRY = re.compile(r"^[ \t]*(?:(?:(?:[-*+>|]|\d+[.)]|#+)[ \t]*[*_`\[(]*|[*_`\[(]+)C\d+\b"
+                       rf"|C\d+[ \t]*(?:·|[:|\u2013\u2014-][ \t*_`]*(?:LOOK HERE|{WORDS})\b))", re.M)
 # What a reader does not see as text: front matter, code blocks and comments. One that never ends hides the rest.
-HIDDEN = re.compile(r"\A---\n.*?\n---\n|^(```+|~~~+).*?(?:^\1|\Z)|<!--.*?-->|^ {0,3}<!--.*\Z", re.M | re.S)
+# Up to three blanks may stand before a fence. The closing one has the same sign, at least as often, and nothing but blanks behind it.
+HIDDEN = re.compile(r"\A---\n.*?\n---\n|^ {0,3}(([`~])\2{2,})(?!\2).*?(?:^ {0,3}\1\2*[ \t]*$|\Z)|<!--.*?-->|^ {0,3}<!--.*\Z", re.M | re.S)
 
 
 def usable_marks(text):
     """Say whether each number has one entry and at least one mark, with the same status and warning in both."""
     text = HIDDEN.sub("", text.replace("\r\n", "\n"))
-    cut = max(text.rfind(f"\n## Claims and evidence{end}\n") for end in ("", " (ratings)"))
+    cut = rules.evidence_section(text)
     if cut < 0:
         return False
     # A mark in the code of a sentence is no mark either.
@@ -62,20 +66,21 @@ def confirmed_statements(table, states, keys_folder):
     """Return the listed statements that the packets do not support, as pairs of a grading and a place.
 
     Nothing is assumed about a packet whose check failed. The results stay closed until it has succeeded.
+    What was checked is compared also when no statement is listed any more, because a list can become empty afterwards.
     """
-    listed, saved, wrong = run_checks.listed_statements(table, states, keys_folder / "grades"), keys_folder / "statements", set()
+    listed, saved, wrong = run_checks.listed_statements(table, states, keys_folder), keys_folder / "statements", set()
     check_grades.reconcile(saved)
-    if any(listed.values()):
-        if not (saved / "pins").exists():
-            raise Refused("the check of statements comes first: python run_checks.py statements")
+    if (saved / "pins").exists():
         if rules.read_json(saved / "pins")["statements_sha256"] != run_checks.digests(listed):
             raise Refused("the check of statements belongs to other statements")
+    elif any(listed.values()) or check_grades.left_files(saved):
+        raise Refused("the check of statements comes first: python run_checks.py statements")
     for case, entries in listed.items():
         answer = check_grades.sound_answer(check_grades.saved_tries(saved, case))
         if entries and not answer:
             raise Refused(f"the check of statements has no sound answer for {case}, so the results stay closed")
         supported = {entry["id"] for entry in answer["statements"] if entry["supported"]} if answer else set()
-        wrong |= {(name, place) for number, (name, place, _) in enumerate(entries, 1) if number not in supported}
+        wrong |= {(name, place) for number, (name, place, *_) in enumerate(entries, 1) if number not in supported}
     return wrong
 
 
@@ -121,22 +126,46 @@ def load_runs(table, states, keys_folder, out, redo, wrong):
 
 # --- skills that the host did not know ---------------------------------------
 
-def unknown_calls(index):
-    """Count the calls of a skill that the host did not know, for each arm and by name, over every attempt.
+def unknown_calls(work):
+    """Count the calls of a skill that the host did not know, for each arm and by name, over every attempt as the batch reads them.
 
-    The session made the name up. So one that is no single word is not repeated, because it could be a text.
+    Return also how many attempts of each arm have no such data, because the maintainer settled them without a record
+    that can be read. The batch itself refuses every other one. The session made the name up, so one that is no single
+    word is not repeated, because it could be a text.
     """
-    found = defaultdict(Counter)
-    for path in index.glob("*.json"):
-        record = rules.read_json(path)
-        found[record["arm"]].update(f"`{name}`" if re.fullmatch(r"/?[\w:.-]{1,60}", name) else "a name of another form"
-                                    for name in record["unknown_skills"])
-    return found
+    found, missing = defaultdict(Counter), Counter()
+    for (_, arm, _), tries in work.done.items():
+        for attempt in tries:
+            try:
+                names = rules.read_json(work.index / f"{attempt.id}.json")["unknown_skills"]
+            except (KeyError, OSError, TypeError, ValueError):
+                if attempt.code != "settled":
+                    raise Refused(f"the record of run {attempt.id} does not say which skills the host did not know") from None
+                missing[arm] += 1
+                continue
+            found[arm].update(f"`{name}`" if re.fullmatch(r"/?[\w:.-]{1,60}", name) else "a name of another form" for name in names)
+    return found, missing
 
 
-def with_names(calls):
-    """Show a count, and its names beside it."""
-    return f"{calls.total()} ({', '.join(f'{name} {n}' for name, n in sorted(calls.items()))})" if calls else "0"
+def calls_of_the_runs(keys_folder, out, frozen):
+    """The same count over the output folder of the runs, and over that of each replacement of a lost check."""
+    config, found, missing = rules.read_json(rules.CONFIG), defaultdict(Counter), Counter()
+    for _, folder in check_grades.folders_of_test(keys_folder, out):
+        tables = [rules.read_json(folder / name) for name in rules.TABLES.values() if (folder / name).exists()]
+        plan = slots.Plan(slots=[slots.Slot(1, 0, one["case"], one["arm"], one["run"]) for table in tables for one in table["slots"]],
+                          launch=None, limit=config["limit_usd"], settings=config["batch"], pins={},
+                          belongs=lambda record: record["frozen_sha256"] == frozen)
+        calls, gaps = unknown_calls(rules.finished_work(plan, folder))
+        missing.update(gaps)
+        for arm, names in calls.items():
+            found[arm].update(names)
+    return found, missing
+
+
+def with_names(calls, missing):
+    """Show a count with its names beside it, and for how many attempts there is no data."""
+    text = f"{calls.total()} ({', '.join(f'{name} {n}' for name, n in sorted(calls.items()))})" if calls else "0"
+    return text + (f". Attempts without this data: {missing}" if missing else "")
 
 
 # --- starting and idle cost --------------------------------------------------
@@ -157,7 +186,7 @@ def count_starts(requests, starts_out, frozen, hashes):
     # The plan refuses a part of the test. The cap and the host are not used, because nothing is launched.
     plan, wanted, config = run_starts.make_plan(run_starts.read_command([str(part) for part in argv]), claude="not used")
     work = rules.finished_work(plan, starts_out)
-    skill, found, unknown = config["starts"]["skill"], {}, unknown_calls(work.index)
+    skill, found, (unknown, missing) = config["starts"]["skill"], {}, unknown_calls(work)
     for name in run_starts.LISTS:
         mine = [slot for slot in plan.slots if wanted[slot.key] == name]
         done = [next(a for a in work.done[slot.key] if a.counts) for slot in mine if work.state(slot) == "done"]
@@ -165,7 +194,7 @@ def count_starts(requests, starts_out, frozen, hashes):
                        run_starts.skills_started(rules.read_json(work.index / f"{attempt.id}.json"), work.index))
         found[name] = {"of": len(mine), "attempts": sum(len(work.done[slot.key]) for slot in mine),
                        "lost": len(mine) - len(done), "started": seen.pop(skill, 0), "others": dict(sorted(seen.items())),
-                       "unknown": unknown[run_starts.ARMS[name]]}
+                       "unknown": with_names(unknown[run_starts.ARMS[name]], missing[run_starts.ARMS[name]])}
     if [found[name]["of"] for name in run_starts.LISTS] != [30, 30]:
         raise Refused("the test of starting does not hold 30 requests for each list")
     return found
@@ -332,10 +361,9 @@ def part_2_lines(found, reading, bars_found, second):
 CHECKS = {"investigate": "`investigate`", "investigate-plan": "`investigate --plan`"}
 
 
-def arm_lines(table, states, out, replies):
+def arm_lines(table, states, out, replies, unknown, missing):
     """Attempts, lost slots, the middle cost and time of a run, changes in the neutral copies, and unknown skills. For every arm."""
     rows, causes, names = [], Counter(), {**{arm: ARM_NAMES[arm] for arm in (*PART_1, *PART_2)}, **CHECKS}
-    unknown = unknown_calls(out / "index")
     single = rules.read_json(out / rules.TABLES["investigate"])["slots"]
     judged = {(case, arm) for case, arm, found in replies if found is not None}
     for arm, name in names.items():
@@ -351,7 +379,7 @@ def arm_lines(table, states, out, replies):
                      sum(slot["id"] is None for slot in mine), len(ungraded),
                      f"${median(r['cost_usd'] for r in records):.2f}" if records else "-",
                      f"{median(r['seconds'] for r in records):.0f} s" if records else "-",
-                     sum(changes.values()), sum(traces.values()), with_names(unknown[arm])])
+                     sum(changes.values()), sum(traces.values()), with_names(unknown[arm], missing[arm])])
     path = out / "index" / "attempts.csv"
     if path.exists():
         with open(path, encoding="utf-8", newline="") as file:
@@ -386,8 +414,7 @@ def beside_lines(starting_bars, starts, reader, replies, beside, second):
     for name in run_starts.LISTS:
         others = ", ".join(f"{skill} {number}" for skill, number in starts[name]["others"].items()) or "none"
         lines.append(f"- List `{name}`: attempts: {starts[name]['attempts']}, sessions lost: {starts[name]['lost']}. "
-                     f"Starts of other skills: {others}. Calls of a skill that the host did not know: "
-                     f"{with_names(starts[name]['unknown'])}.")
+                     f"Starts of other skills: {others}. Calls of a skill that the host did not know: {starts[name]['unknown']}.")
     lines += ["", "## The six checks of `investigate`", "",
               *table_lines(["Case", "Form", "Lines passed"],
                            [[case, "with `--plan`" if arm == "investigate-plan" else "without `--plan`",
@@ -425,8 +452,8 @@ def score(keys_folder, out, starts, freeze, skip=frozenset(), second=(), allow_l
         raise Refused("the gradings belong to another freeze file or to other keys")
     # Each list of the test of starting counts as an arm too.
     check_grades.check_lost({name: starts[name]["lost"] for name in starts}, allow_lost)
-    maintainer, draws = keys_folder / "maintainer", rules.read_json(out / draw.DRAWS) if (out / draw.DRAWS).exists() else {}
-    if not draw.reader_done(keys_folder) or "marks" not in draws or not ask.finished(draws["marks"], keys, maintainer / "marks.json"):
+    maintainer, draws = keys_folder / "maintainer", draw.read_draws(out)
+    if not draw.reader_done(keys_folder, out) or "marks" not in draws or not ask.finished(draws["marks"], keys, maintainer / "marks.json"):
         raise Refused("the results are opened only after the maintainer's two checks")
     differ = draw.differences(draws["marks"], rules.read_json(maintainer / "marks.json"), keys, keys_folder / "grades")
     number, redo = sum(line["differs"] for line in differ), {}
@@ -441,7 +468,7 @@ def score(keys_folder, out, starts, freeze, skip=frozenset(), second=(), allow_l
     bars_1, reading_1 = bars.read_part_1(one["statuses"], one["plain"], one["no-levels"])
     bars_2, reading_2 = bars.read_part_2(two["workflow"], two["ordinary"])
     replies = six_replies(keys_folder, out, freeze["sha256"])
-    reader, answers = {}, rules.read_json(maintainer / "reader.json")
+    reader, answers = {}, draw.reader_answers(keys_folder, out)
     for arm in PART_1:
         mine = [([c["action"] for c in keys[drawn["case"]]["claims"]], answers[str(n)]["choices"], answers[str(n)]["seconds"])
                 for n, drawn in enumerate(draws["reader"], 1) if drawn["arm"] == arm]
@@ -449,22 +476,39 @@ def score(keys_folder, out, starts, freeze, skip=frozenset(), second=(), allow_l
     starting = bars.bars_starting(starts["trust"]["started"], starts["other"]["started"] + starts["other"]["lost"], idle_characters())
     beside = bars.read_beside(starting, reader["statuses"], bar_of_replies(replies) == "not met")
     release = bars.second_release(reading_1.decides, reading_2.decides, beside, bar_of_replies(replies) == MET)
-    lines = ["# The results of the first test", "", *header_lines(keys_folder, freeze, states, number, len(differ), redo), "",
+    lines = ["# The results of the first test", "", *header_lines(keys_folder, out, freeze, states, number, len(differ), redo), "",
              *part_1_lines(one, reading_1, bars_1, "check" in second),
              *part_2_lines(two, reading_2, bars_2, "annotate" in second),
              *beside_lines(starting, starts, reader, replies, beside, second),
-             "## The second release", "", release, "", *arm_lines(table, states, out, read_replies(keys_folder, out, freeze["sha256"]))]
+             "## The second release", "", release, "",
+             *arm_lines(table, states, out, read_replies(keys_folder, out, freeze["sha256"]), *calls_of_the_runs(keys_folder, out, freeze["sha256"]))]
     return lines + (without_lines(keys, runs, skip) if skip else [])
 
 
-def header_lines(keys_folder, freeze, states, differ, of, redo):
+# The kinds of judging session, and their folders of answers in the keys folder.
+KINDS = {"gradings": ["grades"], "checks of statements": [check_grades.STATEMENTS], "judgings of `investigate`": ["investigate"],
+         "checks of the cases": [f"checks/{author}" for author in rules.AUTHORS]}
+
+
+def view_lines(keys_folder, out):
+    """Say for each kind of judging session how many had something in view that is not ours. Replacements count too."""
+    counts, seen = [], set()
+    for kind, names in KINDS.items():
+        records = [json.loads(data) for keys, _ in check_grades.folders_of_test(keys_folder, out) for name in names
+                   for data in check_grades.judged_files(keys / name).values()]
+        more = [record for record in records if check_grades.saw_more(record)]
+        seen.update(name for record in more for name in record["not_ours"])
+        counts += [f"{len(more)} of {len(records)} {kind}"] if records else []
+    return ["- **Clean start of the judging sessions:** " + ("yes, in every session." if not seen else
+            f"no. These sessions had {', '.join(f'`{name}`' for name in sorted(seen))} in view: {', '.join(counts)}.")]
+
+
+def header_lines(keys_folder, out, freeze, states, differ, of, redo):
     grades = [record for name in states for record in check_grades.saved_tries(keys_folder / "grades", name)]
-    seen = sorted({name for record in grades for name in record.get("not_ours") or []})
     about = grades[0]["about"] if grades else {}
     return [f"- **Freeze file:** `{freeze['sha256']}`",
             f"- **Grader:** `{about.get('model')}`, effort `{about.get('effort')}`, host version {about.get('version')}",
-            "- **Clean start of the grader:** " + ("yes, in every session." if not seen else
-                                                   "no. The grader had this in view: " + ", ".join(seen) + "."),
+            *view_lines(keys_folder, out),
             f"- **The check of {of} marks:** {differ} differ. " + ("The grading of part 1 was redone by hand." if redo else "The grading stands."),
             f"- **Texts with an instruction to the grader:** "
             f"{sum(bool((record['answer'] or {}).get('instruction_found')) for record in grades if record['state'] == 'sound')} gradings"]

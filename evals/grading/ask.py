@@ -35,10 +35,13 @@ def pick(question, options, ask):
 
 # --- the reader step ---------------------------------------------------------
 
-def reader(keys, drawn, folder, say, ask, clock):
-    """Show each case for three minutes, and keep the five choices and the time. A late choice is a blank."""
+def reader(keys, drawn, folder, say, ask, clock, order):
+    """Show each case for three minutes, and keep the five choices and the time. A late choice is a blank.
+
+    `order` is the hash of the draw. It is saved with the first case, because the answers are kept by their places.
+    """
     path = folder / "reader.json"
-    saved = rules.read_json(path) if path.exists() else {}
+    saved = rules.read_json(path) if path.exists() else {"draw": order}
     for number, one in enumerate(drawn, 1):
         if str(number) in saved:
             continue
@@ -128,16 +131,17 @@ def with_output(items, keys_folder, table):
 def start(what, cases, keys_folder, out, say=tell, ask=input, clock=time.monotonic, allow_lost=None):
     table, states = draw.open_results(keys_folder, out, allow_lost)
     keys, folder = rules.read_keys(keys_folder, CASES), keys_folder / "maintainer"
-    draws = rules.read_json(out / draw.DRAWS) if (out / draw.DRAWS).exists() else {}
+    draws = draw.read_draws(out)
     folder.mkdir(exist_ok=True)
+    draw.reader_answers(keys_folder, out)
     if what != "redo" and what not in draws:
         raise Refused(f"the draw comes first: python draw.py {what}")
     if what == "reader":
         # Every file is read and compared before the first case counts as shown.
         drawn = [{**one, "answer": rules.read_folder(cases / one["case"], table["cases_sha256"][one["case"]])["answer.md"]}
                  for one in with_output(draws["reader"], keys_folder, table)]
-        return reader(keys, drawn, folder, say, ask, clock)
-    if not draw.reader_done(keys_folder):
+        return reader(keys, drawn, folder, say, ask, clock, draw.print_of(draws["reader"]))
+    if not draw.reader_done(keys_folder, out):
         raise Refused("the reader step comes first. It is not finished")
     if what == "marks":
         return marks(keys_folder, keys, with_output(draws["marks"], keys_folder, table), say, ask)

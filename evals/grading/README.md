@@ -53,10 +53,12 @@ The maintainer may run every command here. An agent may run the ones that say so
 - **The author corrects once.** After step 2, the corrections stand in `checks/corrections-a.json` or `corrections-b.json` in the keys folder. Give the author the name of that file, and do not open it.
 - **The scripts read the runs as the batch does.** They refuse while the batch itself would stop, such as for a file that is missing or changed. They also refuse a part of the test.
 - **Nothing may change after the handover.** The private table holds a hash of every handed folder and every case. Each script compares what it reads, before it sends or shows it.
-- **Lost slots stop every step.** From step 6 on, each command first counts the lost slots of all handovers: runs without an output, and outputs whose judging is lost. Above two in any arm, it refuses. Only step 12 also counts the test of starting, because only that command gets its folder.
+- **Lost slots stop every step.** From step 6 on, each command first counts the lost slots of all handovers: runs without an output, and outputs whose judging is lost. Above two in any arm, it refuses. The replacement of a lost check counts together with the first test, each folder once. Only step 12 also counts the test of starting, because only that command gets its folder.
+- **A statement comes with its limits.** A grader may copy "Open all day" where the document says "Open all day except Sundays". So step 7 sends each statement with every whole sentence or table row in which it stands. The text comes from the neutral copy that the grader saw, without marks and without the head of an entry. The list at the end of an annotated copy counts only for words that stand nowhere else. A statement that does not stand in the copy is refused.
+- **The reader's answers belong to one draw.** They are kept by the places of the six cases, so another order would give them to other arms. From the first case on, `reader.json` holds a hash of the draw. If `draws.json` is lost or changed after that, every step refuses. Put it back from a copy. Without a copy, the maintainer decides, because the order came from private chance. The 15 marks do not need this. The seed alone gives their order, and each answer names its output and its claim.
 - **`score.py` refuses** until steps 7 to 11 are done, and until each lost check of `investigate` has its replacement.
 - **Each script goes on after a stop.** Give the same command again.
-- **The report counts the calls of a skill that the host did not know,** with their names, for each arm and for each list of the test of starting. Every attempt in the two output folders counts. The replacement of a lost check has a folder of its own, and it is left out. These calls ran nothing, so they are no starts, and they change no bar.
+- **The report counts the calls of a skill that the host did not know,** with their names, for each arm and for each list of the test of starting. Every attempt counts, also those in the output folder of a replacement. An attempt that the maintainer settled by hand can lack a record that can be read. The report says how many such attempts there are. These calls ran nothing, so they are no starts, and they change no bar.
 
 ## The clean start of the grader
 
@@ -68,8 +70,10 @@ Before the first grading, one harmless session shows what a session has in view.
 
 | Given | What happens when something is in view that is not ours |
 |---|---|
-| `--codex-home` | The work stops before any grading, and the maintainer decides. `--accept-start` goes on |
+| `--codex-home` | The work stops, and the maintainer decides. `--accept-start` goes on |
 | No separate folder | The work goes on. Each record and the report say what was in view |
+
+**No later step uses such answers without the maintainer's yes,** with or without a separate folder. This holds for the gradings, the check of the statements and the judging of `investigate`. To give the yes, repeat the command that made the answers, with `--accept-start`. It asks no session again. It writes the file `accepted` beside the answers, with a hash of each record that it covers. A later answer, or a changed record, needs a new yes. The report counts these sessions for each kind.
 
 After each session, the script reads the events and the host's own log. A grading that called any tool has failed. An answer counts only if both can be read, and if the log holds our message.
 
@@ -92,11 +96,25 @@ Every session counts against `--cap`, also each first look. The host reports the
 
 ## When files do not fit together
 
-Each judging session leaves a record, `NAME.N.json`, and its events, `NAME.N.events.jsonl`. A script refuses to go on if one of the two is missing, or if a number is missing between others. The lost file could hide a try and its money. So put it back from a copy. If there is none, the maintainer decides:
+Each judging session leaves a record, `NAME.N.json`, and its events, `NAME.N.events.jsonl`. Beside them stands `NAME.N.events.stderr.txt`, with what its program wrote to the error stream. A script that died can also leave a half-written record, `NAME.N.json.new`. Each of these files shows that the number N was used.
 
-- **The record is gone.** Copy another record of the same folder under the missing name. In the copy, set `session` to its number, and `answer` and `cost_usd` to `null`. Set `state` to `failed` if the events show an answer or a tool call, and otherwise to `outside`. The money that the session was allowed stays charged.
+A script refuses to go on if the record or the events of a used number are missing, or if a number is missing between others. The lost file could hide a try and its money. So put it back from a copy. If there is none, the maintainer decides:
+
+- **The record is gone, and `NAME.N.json.new` is whole.** Give that file the missing name.
+- **The record is gone.** Copy another record of the same folder under the missing name. Then correct the copy by the table below.
 - **The events are gone.** Put an empty file in their place. The record stands as it is.
 - **Both are gone.** Do both steps, with the state `failed`.
+
+| Field of the copy | What it gets |
+|---|---|
+| `name` and `session` | Those of the missing record |
+| `answer` and `cost_usd` | `null` |
+| `state` | `failed` if the events show an answer or a tool call, and otherwise `outside` |
+| `limit_usd` | What this very session was allowed: the cap of that command, less the cost of every session before it. If nobody can tell, take the whole cap |
+| `before_usd` | The `cost_at_least_usd` of the message before it in the same conversation. It is 0 for a first message and for a first look |
+| `cost_at_least_usd` | The largest total that its events show, and never less than `before_usd` |
+
+**Never keep the last three from the copied record.** They differ from message to message, and the money that the lost session was allowed must stay charged. Only the check of author b's cases has them. A record of a Codex session has no limit and no cost, so there they can stay.
 
 ## Exit codes
 
@@ -109,7 +127,7 @@ Each judging session leaves a record, `NAME.N.json`, and its events, `NAME.N.eve
 | 5 | `--most` or `--cap` is used up | Give the command again, with a new number |
 | 8 | Too much is lost: more than two slots of an arm, a share of the cases, or the check of a packet | The maintainer decides |
 | 9 | Two sessions in a row had trouble outside the work, or ran out of time | Look into it, then give the command again |
-| 10 | A session received something that is not ours | The maintainer decides. The same command stops again without `--accept-start` |
+| 10 | A session received something that is not ours | The maintainer decides. Without `--accept-start`, the same command stops again, and every later step refuses |
 
 To stop `run_grades.py` or `run_checks.py`, write an empty file named `stop` into the folder that it fills: `grades`, `statements`, `investigate`, `checks/a` or `checks/b` in the keys folder.
 
@@ -120,14 +138,14 @@ Each of these options stands for a decision of the maintainer. An agent never ad
 | Option | The decision |
 |---|---|
 | `--allow-lost N` | Go on with up to N lost slots in an arm. Every later command needs it too |
-| `--accept-start` | Go on although a session saw something that is not ours |
+| `--accept-start` | Go on although a session saw something that is not ours, and use its answers. The yes is saved, so later commands do not need the option |
 | `--more-tries N` | Check the statements of a packet once more after two failures |
 | `--cap DOLLARS` | What the check of author b's cases may cost |
 | `--wrong-key a-3:claim:2` | A key proved wrong. The report then also gives the counts without that claim |
 | `--second check` | This was the second run for that skill, so "Repeat" becomes "keep that skill thin" |
 | `--replaces KEYS OUT` | A lost check of `investigate` was run once more, on a new case with its own folders. See below |
 
-**The replacement of a lost check** needs its own cases folder, keys folder and output folder, as [the runner](../runner/README.md) says. Its case stands under the name of the lost one. Do step 8 with these folders, and add `--replaces KEYS OUT` to `make_handoff.py`, with the keys folder and the output folder of the first test. That command writes the replacement down in the first output folder, in `replaced-checks.json`, before anybody judges the new reply. `score.py` reads it there. A check gets one replacement. If that is lost too, the report says "unresolved, the maintainer decides". A failed check is never replaced. The two checks of a new case need a whole share, so put it among the other cases of its author for them.
+**The replacement of a lost check** needs its own cases folder, keys folder and output folder, as [the runner](../runner/README.md) says. Its case stands under the name of the lost one. Do step 8 with these folders, and add `--replaces KEYS OUT` to `make_handoff.py`, with the keys folder and the output folder of the first test. That command writes the replacement down in the first output folder, in `replaced-checks.json`, before anybody judges the new reply. `score.py` reads it there. A check gets one replacement. If that is lost too, the report says "unresolved, the maintainer decides". Its lost slot counts with those of the first test, so more than two in one form stop every step. A failed check is never replaced. The two checks of a new case need a whole share, so put it among the other cases of its author for them.
 
 ## What the scripts cannot guarantee
 
@@ -142,4 +160,4 @@ Each of these options stands for a decision of the maintainer. An agent never ad
 python evals/grading/selftest_grading.py
 ```
 
-It takes about half a minute on a quiet computer, and some minutes on a busy one. It calls no model and spends nothing. Its cases are nonsense, and they exist only while it runs. The results of the scoring were worked out by hand first.
+It takes about a minute on a quiet computer, and some minutes on a busy one. It calls no model and spends nothing. Its cases are nonsense, and they exist only while it runs. The results of the scoring were worked out by hand first.

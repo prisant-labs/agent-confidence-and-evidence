@@ -12,9 +12,11 @@ import argparse
 import json
 import math
 import random
+import re
 import shutil
 import sys
 import tempfile
+from bisect import bisect_right
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -184,8 +186,84 @@ def check_cases(host, author, cases, keys_folder, args, say=tell):
 
 # --- the check of statements (bars.md, "Statements without support") ---------
 
-def listed_statements(table, states, grades):
-    """Collect every statement that a grader copied, for each packet: the grading, its place and the words.
+ITEM, HEADING = re.compile(r"[ \t]*(?:[-*+]|(\d+)[.)])[ \t]"), re.compile(r" {0,3}#{1,6}[ \t]")
+# The line of signs in a table. Where one stands, every line with a "|" is a row.
+RULER = re.compile(r"[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+(?:[ \t]*:?-+:?)?[ \t]*")
+WORD = re.compile(r"(\S+)(\s+)(?=[^\w\s]*([^\W\d_]))")
+CLOSERS = "\"'\u201d\u2019)]*_`"
+# These short words end in a point, and they end no sentence. Neither does a single letter, as in "5 p.m.".
+SHORT = set("mr mrs ms dr prof st no nr vs etc approx ca cf incl excl est max min fig inc ltd co jan feb mar apr jun jul aug sep "
+            "sept oct nov dec mon tue tues wed thu thur thurs fri sat sun".split())
+# What stands before the text of an entry in an annotated copy. It would show the arm, as a mark would.
+HEAD = re.compile(r"(?:[-*+] )?(?<!\w)(?:\*{0,2}C\d+\*{0,2}(?: \u00b7 [\w -]+)*:|\*\*(?:Checked|Gap|Safer wording|Next):)\*{0,2} ?")
+
+
+def sentences(block):
+    """Cut a block of text into its sentences. In doubt a sentence goes on, because too much text hides no limit."""
+    found, start = [], 0
+    for word in WORD.finditer(block):
+        stem = word[1].rstrip(CLOSERS)
+        sign, stem = stem[-1:], stem.rstrip(".!?\u2026").lstrip("\"'(\u201c\u2018[*_`").lower()
+        short = stem in SHORT or re.fullmatch(r"(?:.*\W)?[^\W\d_]", stem)
+        if sign and sign in ".!?\u2026" and word[3].isupper() and not (sign == "." and short):
+            found.append(block[start:word.start(2)])
+            start = word.end()
+    return [*found, block[start:]]
+
+
+def pieces(text):
+    """Cut a text into its sentences, headings and table rows, in order. Joined with blanks, they are the whole text again."""
+    found = []
+    for part in re.split(r"\n\s*\n", text):
+        lines, block = part.split("\n"), []
+        table = any(map(RULER.fullmatch, lines))
+
+        def close():
+            found.extend(sentences("\n".join(block)))
+            block.clear()
+        for line in lines:
+            item = ITEM.match(line)
+            if line.lstrip().startswith("|") or (table and "|" in line) or HEADING.match(line):
+                close()
+                found.append(line)
+                continue
+            # A number can also begin a wrapped line. So only a 1 begins a list there, as in Markdown itself.
+            if item and (item[1] in (None, "1") or not block or ITEM.match(block[0])):
+                close()
+            block.append(line)
+        close()
+    return [one for one in map(rules.one_blank, found) if one]
+
+
+def places(words, text):
+    """Return each stretch of whole pieces that holds these words. Words that run over several sentences bring all of them."""
+    parts, starts, at = pieces(text), [], 0
+    for part in parts:
+        starts.append(at)
+        at += len(part) + 1
+    whole, exact = " ".join(parts), re.escape(words)
+    # A place where they are only a part of longer words counts if there is no other.
+    spots = [found.start() for found in re.finditer(rf"(?<!\w){exact}(?!\w)", whole)] or \
+            [found.start() for found in re.finditer(exact, whole)]
+    return [" ".join(parts[bisect_right(starts, spot) - 1:bisect_right(starts, spot + len(words) - 1)]) for spot in spots]
+
+
+def passages(statement, output):
+    """Return every sentence or table row of a neutral copy in which a statement stands, without marks and without the heads of entries.
+
+    The grader may leave out a limit, and the checker must see it. The list at the end of an annotated copy says the same
+    things once more, so a place there counts only if the words stand nowhere else.
+    """
+    text, words = check_grades.without_marks(output), rules.one_blank(check_grades.without_marks(statement))
+    cut = rules.evidence_section(text)
+    found = words and ((cut >= 0 and places(words, text[:cut])) or places(words, text))
+    if not found:
+        raise Refused("a listed statement does not stand in the copy that its grader saw")
+    return list(dict.fromkeys(HEAD.sub("", one) for one in found))
+
+
+def listed_statements(table, states, keys_folder):
+    """Collect every statement that a grader copied, for each packet: the grading, its place, the words and the passages around them.
 
     The seed gives their order, which tells nothing. So the scoring finds the same list again from the same gradings.
     """
@@ -193,20 +271,22 @@ def listed_statements(table, states, grades):
     for slot in table["slots"]:
         if "C" in slot["folders"] and not check_grades.is_lost(slot, states):
             name = slot["folders"]["C"]
-            answer = check_grades.sound_answer(check_grades.saved_tries(grades, name))
-            found.setdefault(slot["case"], []).extend(
-                (name, place, entry["statement"]) for place, entry in enumerate(answer["unsupported"]))
+            answer = check_grades.sound_answer(check_grades.saved_tries(keys_folder / "grades", name))
+            output = rules.read_folder(keys_folder / "handover" / name, table["handed_sha256"][name])["output.md"]
+            found.setdefault(slot["case"], []).extend((name, place, entry["statement"], passages(entry["statement"], output))
+                                                      for place, entry in enumerate(answer["unsupported"]))
     return {case: sorted(sorted(found[case]), key=lambda _: rng.random()) for case in sorted(found)}
 
 
 def digests(listed):
-    """One hash for each packet, of its statements in order: the grading, the place and the words of each."""
+    """One hash for each packet, of its statements in order: the grading, the place, the words and the passages of each."""
     return {case: sha256(json.dumps(entries).encode()) for case, entries in listed.items()}
 
 
 def statement_job(cases, hashes, case, listed):
-    """The session gets the packet that the arms had, and the statements without the marks of a copy."""
-    given = {"statements": [{"id": number, "statement": check_grades.without_marks(text)} for number, (_, _, text) in enumerate(listed, 1)]}
+    """The session gets the packet that the arms had, and each statement with its passages. Nothing shows the marks of a copy."""
+    given = {"statements": [{"id": number, "statement": HEAD.sub("", rules.one_blank(check_grades.without_marks(text))), "passages": around}
+                            for number, (_, _, text, around) in enumerate(listed, 1)]}
     texts = {**rules.read_folder(cases / case, hashes[case]), "STATEMENTS": json.dumps(given, ensure_ascii=False, indent=2)}
 
     def faults(answer):
@@ -226,12 +306,12 @@ def check_statements(host, cases, keys_folder, out, args, say=tell):
     When a session and its retry both fail, the results stay closed. `--more-tries` then goes on with that packet.
     """
     host.settings = {**host.settings, "tries": host.settings["tries"] + args.more_tries}
-    table, states = draw.open_results(keys_folder, out, args.allow_lost)
-    listed = listed_statements(table, states, keys_folder / "grades")
+    table, states = draw.open_results(keys_folder, out, args.allow_lost, check_grades.STATEMENTS, args.accept_start)
+    listed = listed_statements(table, states, keys_folder)
     jobs = {case: statement_job(cases, table["cases_sha256"], case, entries) for case, entries in listed.items() if entries}
-    code = run_grades.carry_out(host, keys_folder / "statements", jobs, {"slots": []}, 0,
+    code = run_grades.carry_out(host, keys_folder / check_grades.STATEMENTS, jobs, {"slots": []}, 0,
                                 {"table_sha256": run_grades.table_hash(out, "arms"), "statements_sha256": digests(listed)}, args, say)
-    failed = [case for case in jobs if check_grades.standing(check_grades.saved_tries(keys_folder / "statements", case),
+    failed = [case for case in jobs if check_grades.standing(check_grades.saved_tries(keys_folder / check_grades.STATEMENTS, case),
                                                              host.settings["tries"]) == LOST]
     if code or not failed:
         return code
@@ -264,12 +344,13 @@ def reply_job(folder, arm, table):
 
 
 def judge_replies(host, keys_folder, out, args, say=tell):
-    allowed = check_grades.clear(keys_folder, out, args.allow_lost)
+    allowed = check_grades.clear(keys_folder, out, args.allow_lost, rules.ANSWERS["investigate"], args.accept_start)
     table = rules.read_json(out / rules.TABLES["investigate"])
     jobs = {slot["folders"]["claim"]: reply_job(keys_folder / "handover-investigate" / slot["folders"]["claim"], slot["arm"], table)
             for slot in table["slots"] if slot["id"]}
     return run_grades.carry_out(host, keys_folder / "investigate", jobs, table, allowed,
-                                {"table_sha256": run_grades.table_hash(out, "investigate")}, args, say)
+                                {"table_sha256": run_grades.table_hash(out, "investigate")}, args, say,
+                                check_grades.lost_beside("investigate", keys_folder, out))
 
 
 # --- the commands ------------------------------------------------------------

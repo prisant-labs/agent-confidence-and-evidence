@@ -35,8 +35,8 @@ import selftest  # noqa: E402
 import selftest_scoring  # noqa: E402
 import sessions  # noqa: E402
 import slots  # noqa: E402
-from made_up import (ACCURATE, ALL_RUNS, CLAIMS, KEYS, LABELS, LOOSE, NUMBERS, SECRET, SEED, Host, World, clean_pass, codex,  # noqa: E402
-                     command, perfect_runs, refuses, texts_of, write_cases, write_keys, write_starts)
+from made_up import (ACCURATE, ALL_RUNS, CLAIMS, KEYS, LABELS, LOOSE, NUMBERS, SECRET, SEED, Host, World, broken_first_try,  # noqa: E402
+                     clean_pass, codex, command, perfect_runs, refuses, texts_of, write_cases, write_keys, write_starts)
 from rules import CASES, DEFECTS, PACKETS, PART_1, PART_2, sha256  # noqa: E402
 from run_case import hash_files  # noqa: E402
 from selftest import expect  # noqa: E402
@@ -304,6 +304,9 @@ def answer_the_checks(world):
     # No proof is shown before all 15 actions are saved, and no answer of the grader before the last question.
     expect(text.index("What is wrong") > text.index("15 of 15") and text.index("grader") > text.rindex("What is wrong"), text[-300:])
     expect("0 of 15 differ" in text and len(second) == 9, text[-300:])
+    # Each of these answers names its folder and its claim, and no place in the draw.
+    names = {f"{one['folder']}:{one['claim']}" for one in rules.read_json(world.out / draw.DRAWS)["marks"]}
+    expect(set(rules.read_json(world.keys / "maintainer" / "marks.json")) == names and len(names) == 15, "the names of the marks")
     refuses(lambda: ask.start("redo", world.cases, world.keys, world.out, quiet), "nothing is redone")
 
 
@@ -325,11 +328,13 @@ def whole_test(root):
     runs["plain"]["a-1", 3] = None
     world = World(root, runs, unknown={("a-1", "plain", 3): ["noop"], ("a-2", "plain", 1): ["noop", "check"],
                                        ("a-4", "investigate-plan", 1): [f"{SECRET} | and more"]})
+    settled = [broken_first_try(world.out / "index", "a-5", "no-levels", 2)]
     expect(world.hand_over() == (144, 1, 250), "the lost slot")
     refuses(lambda: draw.make("reader", world.keys, world.out, quiet), "still open")
     code, lines = world.grade(Host(runs), parallel=6)
     expect(code == 0 and "250 sound, 0 lost, 0 open" in "\n".join(lines), lines[-3:])
     requests, starts = write_starts(world)
+    settled.append(broken_first_try(starts / "index", "two", "starts-other", 18))
     count = (requests, starts, world.freeze_file, world.base / "requests-hashes.json")
     gone = next((starts / "index").glob("two02.*.jsonl"))
     kept = gone.rename(world.base / gone.name)
@@ -358,6 +363,20 @@ def whole_test(root):
     for arm, places in runs.items():
         for place, run in places.items():
             expect(same_run(loaded[arm][place], run, arm), (arm, place, loaded[arm][place], run))
+    # The reader's answers belong to the order of their draw. In another order, or without it, nothing is scored.
+    path = world.out / draw.DRAWS
+    for change in (turned, lambda data: json.dumps({"marks": json.loads(data)["marks"]}).encode()):
+        kept = path.read_bytes()
+        path.write_bytes(change(kept))
+        code, text = command(*scored)
+        expect(code == 1 and "the reader's answers" in text and not report.exists(), ("scored in another order", code, text))
+        path.write_bytes(kept)
+    # A broken record that nobody settled stops the report, in either folder.
+    for settlement in settled:
+        settlement.unlink()
+        code, text = command(*scored)
+        expect(code == 1 and "missing or broken" in text and not report.exists(), ("an open try", code, text))
+        settlement.touch()
     code, text = command(*scored, "--wrong-key", "a-2:claim:3", "--second", "check")
     expect(code == 0 and text.strip() == "The report is written.", text)
     page = report.read_text(encoding="utf-8")
@@ -373,7 +392,10 @@ def whole_test(root):
     # The calls of unknown skills in every attempt, the lost ones too. A name that could be a text is not repeated.
     for line in (r"\| Plain prompt \| 36 .*\| 3 \(`check` 1, `noop` 2\) \|", r"\| Statuses \| 36 .*\| 0 \|",
                  r"\| `investigate --plan` \| 3 .*\| 1 \(a name of another form 1\) \|",
-                 r"- List `trust`: .* the host did not know: 2 \(`check` 2\)\.", r"- List `other`: .* the host did not know: 2 \(`noop` 2\)\."):
+                 r"- List `trust`: .* the host did not know: 2 \(`check` 2\)\.",
+                 # The two tries that the maintainer settled have no record that can be read, so the report says that it lacks them.
+                 r"\| No levels \| 36 \| 37 .*\| 0\. Attempts without this data: 1 \|",
+                 r"- List `other`: attempts: 31, .* the host did not know: 2 \(`noop` 2\)\. Attempts without this data: 1\."):
         expect(re.search(rf"^{line}$", page, re.M), line)
     # The sentence about the side claims belongs to part 1 alone, and this lead does not need them.
     expect("needs the side claims" not in page and "Without the traps that only a note caught, the Ordinary prompt leads by majority: -2." in page, page[:200])
@@ -385,7 +407,8 @@ def whole_test(root):
 def lost_check_is_replaced(root):
     """One check of investigate is lost. A new case with its own folders takes its place, once, and the first test names it."""
     runs = clean_pass()
-    first, new = World(root, {**runs, "investigate-plan": {("a-4", 1): None}}), World(root, {}, only="a-4")
+    first = World(root, {**runs, "investigate-plan": {("a-4", 1): None}}, unknown={("a-4", "investigate-plan", 1): ["noop"]})
+    new = World(root, {}, only="a-4", unknown={("a-4", "investigate-plan", 1): ["noop", "check"]})
     other, gone = World(root, {}, only="a-5"), World(root, {"investigate-plan": {("a-4", 1): None}}, only="a-4", note="another")
     frozen, place = first.freeze["sha256"], (first.keys, first.out)
 
@@ -395,7 +418,7 @@ def lost_check_is_replaced(root):
     refuses(lambda: new.hand_over("investigate"), "not the whole test")
     # A check that is not lost has no replacement, whatever its reply is worth. No report comes before the replacement.
     refuses(lambda: other.hand_over("investigate", replaces=place), "only for a lost check")
-    refuses(lambda: first.hand_over("investigate", replaces=place), "only for a lost check")
+    refuses(lambda: first.hand_over("investigate", replaces=place), "another handover")
     judge(first)
     refuses(lambda: score.six_replies(*place, frozen), "its replacement comes first")
     before = (first.out / "replaced-checks.json").exists()
@@ -405,6 +428,10 @@ def lost_check_is_replaced(root):
     judge(new)
     replies = score.six_replies(*place, frozen)
     expect(score.bar_of_replies(replies) == "met" and replies[0][0] == "a-4, replaced on a new case", replies)
+    # The calls that the host did not know count in the folder of the replacement too.
+    expect(first.hand_over() == (144, 0, 252), "the table of the arms")
+    calls, missing = score.calls_of_the_runs(*place, frozen)
+    expect(calls["investigate-plan"] == {"`noop`": 2, "`check`": 1} and not missing, (calls, missing))
     refuses(lambda: score.six_replies(new.keys, new.out, frozen), "not six checks")
     # When the replacement is lost too, nothing is replaced again. The bar stays open.
     (first.out / "replaced-checks.json").unlink()
@@ -456,7 +483,9 @@ def changed_material_is_refused(root):
     def confirm():
         return score.confirmed_statements(table, states, world.keys)
     path = world.keys / "grades" / f"{slot['folders']['C']}.1.json"
-    altered(path, lambda data: data.replace(LOOSE.encode(), b"another statement"), confirm, "belongs to other statements")
+    altered(path, lambda data: data.replace(LOOSE.encode(), b"wrote this"), confirm, "belongs to other statements")
+    altered(path, lambda data: data.replace(LOOSE.encode(), b"another statement"), confirm, "does not stand in the copy")
+    altered(world.keys / "handover" / slot["folders"]["C"] / "output.md", more, confirm, "is not as it was")
     wrong = confirm()
     output = world.out / rules.read_json(world.out / "index" / f"{slot['id']}.json")["output"]
     altered(output, more, lambda: score.load_runs(table, states, world.keys, world.out, {}, wrong), "not the one that its record names")
@@ -495,6 +524,62 @@ def every_loss_stops_every_step(root):
     refuses(lambda: judge(), "lost more slots")
     # The maintainer's decision opens each step.
     expect(judge(allow_lost=3)[0] == 0 and draw.make("reader", world.keys, world.out, quiet, allow_lost=3) == 0, "the decision")
+
+
+def steps_that_go_on(steps, part):
+    """Try every step, and return the names of those that were not refused for this reason. Another reason comes too late."""
+    found = []
+    for name, step in steps.items():
+        try:
+            step()
+        except rules.Refused as why:
+            found += [] if part in str(why) else [f"{name} ({why})"]
+        else:
+            found.append(name)
+    return found
+
+
+def a_lost_replacement_counts(root):
+    """Two runs of one form are lost. The judging of the replacement for one of them fails twice, so that form lost three slots."""
+    runs = clean_pass()
+    first = World(root, {**runs, "investigate-plan": {("a-4", 1): None, ("a-6", 1): None}})
+    new, later, place = World(root, {}, only="a-4"), World(root, {}, only="a-6"), (first.keys, first.out)
+    first.hand_over()
+    expect(first.grade(Host(runs), parallel=6)[0] == 0 and first.hand_over("investigate") == (6, 2, 4), "two runs are lost")
+
+    def judge(world, host, **options):
+        return run_checks.judge_replies(host, world.keys, world.out, world.options(parallel=1, **options), quiet)
+    expect(judge(first, Host(runs)) == 0 and draw.open_results(*place), "two lost slots are allowed")
+    for world in (new, later):
+        expect(world.hand_over("investigate", replaces=place) == (1, 0, 1), "the replacement")
+    expect(draw.open_results(*place), "a replacement that is not judged yet is no loss")
+    host, unused = Host(runs, {1: BAD, 2: BAD}), Host(runs)
+
+    def nobody(question):
+        raise rules.Refused("a case was shown")
+    code = judge(new, host)
+    # Every later step counts the first test and its replacements together, from whichever folder it starts.
+    on = steps_that_go_on({
+        "the same judging again": lambda: judge(new, host), "the judging of another replacement": lambda: judge(later, unused),
+        "the judging of the first test": lambda: judge(first, unused), "the grading": lambda: first.grade(unused),
+        "the check of statements": lambda: run_checks.check_statements(unused, first.cases, *place, first.options(), quiet),
+        "the reader draw": lambda: draw.make("reader", *place, quiet), "the draw of marks": lambda: draw.make("marks", *place, quiet),
+        "the reader step": lambda: ask.start("reader", first.cases, *place, quiet, nobody),
+        "the opening of the results": lambda: draw.open_results(*place)},
+        "lost more slots")
+    expect(code == 8 and not on, (code, "these steps went on", on))
+    expect(not unused.asked and not (first.out / draw.DRAWS).exists(), "something was judged or drawn")
+    # The maintainer's decision opens each step. No folder counts twice, also when it stands for two checks.
+    expect(judge(later, Host(runs), allow_lost=3) == 0 and draw.open_results(*place, 3), "the decision")
+    path = first.out / make_handoff.REPLACED
+    kept = rules.read_json(path)
+    rules.write_json(path, {**kept, "a-6": kept["a-4"]})
+    expect(check_grades.lost_everywhere(*place) == {"investigate-plan": 3} == check_grades.lost_everywhere(new.keys, new.out), "the count")
+    # A replacement that its first test does not name any more could hide a loss, and so could one whose folder is gone.
+    refuses(lambda: judge(later, unused, allow_lost=3), "does not name")
+    rules.write_json(path, kept)
+    new.out.rename(new.base / "elsewhere")
+    refuses(lambda: draw.open_results(*place, 3), "cannot be read")
 
 
 # --- one grading, its check and its retry ------------------------------------
@@ -588,6 +673,75 @@ def trouble_is_no_try(root):
     expect(go(host)[0] == 0 and saved_states(keys) == {FIRST: "failed", RETRY: "failed"}, saved_states(keys))
 
 
+def instructions_in_view_need_a_yes(root):
+    """The last answer is sound, but its session had the maintainer's instructions in view. No later step may use it without a yes."""
+    runs, seen = clean_pass(), {"not_ours": ["agents_md.instructions"]}
+    keys, go = small_world(root)
+
+    def graded():
+        return draw.open_results(keys, keys.parent / "out")
+    host = Host(runs, {2: seen})
+    codes = [go(host)[0]]
+    told_keys, told_out, tell_it = statement_world(root, [(f"Here is {LOOSE}.", [LOOSE])])
+    table, states = check_grades.read_table("arms", told_keys, told_out)
+    told = Host({}, {1: seen})
+    codes.append(tell_it(told))
+    world = World(root, runs)
+    world.hand_over("investigate")
+    replies = Host(runs, {6: seen})
+
+    def judge(**options):
+        return run_checks.judge_replies(replies, world.keys, world.out, world.options(parallel=1, **options), quiet)
+    codes.append(judge())
+    # Each grading command stops at once, as before. What follows must refuse too.
+    expect(codes == [10, 10, 10] and set(saved_states(keys).values()) == {"sound"}, (codes, saved_states(keys)))
+    steps = {"after the grading": graded, "after the check of statements": lambda: draw.open_results(told_keys, told_out),
+             "after the judging of investigate": lambda: check_grades.clear(world.keys, world.out)}
+    on = steps_that_go_on(steps, "in view")
+    expect(not on, ("these answers were used without a yes", on))
+    # The same command with the option saves the yes, and it asks no session again. Then every step goes on without the option.
+    codes = [go(host, accept_start=True)[0], tell_it(told, accept_start=True), judge(accept_start=True)]
+    expect(codes == [0, 0, 0] and [len(one.asked) for one in (host, told, replies)] == [2, 1, 6], codes)
+    expect(len(steps_that_go_on(steps, "in view")) == 3 and score.confirmed_statements(table, states, told_keys), "the yes was not kept")
+    # The yes covers exactly the records that were there. A changed one, or another session, needs a new yes.
+    for name, change in ((f"{OTHER}.json", {"seconds": 2.0}), (f"{FIRST}.json", seen)):
+        path = keys / "grades" / name
+        altered(path, lambda data: json.dumps({**json.loads(data), **change}).encode(), graded, "1 of the answers in the folder grades")
+    # Two commands can run side by side, so two folders can wait for a yes. Neither may keep the other from getting it.
+    both, waiting = World(root, runs), {3: seen}
+    both.hand_over()
+    both.hand_over("investigate")
+    graders, judges = Host(runs, waiting, clean=False), Host(runs, waiting, clean=False)
+
+    def judge_both(**options):
+        return run_checks.judge_replies(judges, both.keys, both.out, both.options(parallel=1, **options), quiet)
+    expect(both.grade(graders, parallel=6)[0] == 0, "the grading without a separate home folder")
+    hidden = both.keys / "grades"
+    hidden.rename(both.keys / "aside")
+    expect(judge_both() == 0, "the judging beside it")
+    (both.keys / "aside").rename(hidden)
+    refuses(lambda: draw.open_results(both.keys, both.out), "in view")
+    with contextlib.suppress(rules.Refused):
+        judge_both(accept_start=True)
+    expect(both.grade(graders, parallel=6, accept_start=True)[0] == 0 and judge_both(accept_start=True) == 0, "the two folders wait for each other")
+    expect(draw.open_results(both.keys, both.out), "both have their yes")
+    # The report counts the sessions of each kind.
+    page = "\n".join(score.view_lines(keys, keys.parent / "out") + score.view_lines(told_keys, told_out) + score.view_lines(world.keys, world.out))
+    for words in ("1 of 2 gradings", "1 of 1 checks of statements", "1 of 6 judgings of `investigate`", "`agents_md.instructions`"):
+        expect(words in page, (words, page))
+    # A session that its host broke judged nothing, so it needs no yes. A clean test needs none either, and the report says so.
+    keys, go = small_world(root)
+    expect(go(Host(runs, {1: {**AWAY, **seen}}))[0] == 0 and graded(), "a broken session needed a yes")
+    expect("yes, in every session" in "\n".join(score.view_lines(keys, keys.parent / "out")), "a clean start")
+    # Without a separate home folder the grading itself goes on. The next step still waits for the yes.
+    keys, go = small_world(root)
+    host = Host(runs, clean=False, **seen)
+    code, text = go(host)
+    expect(code == 0 and "No later step uses them" in text and go(host)[0] == 0, (code, text))
+    refuses(graded, "in view")
+    expect(go(host, accept_start=True)[0] == 0 and len(host.asked) == 2 and graded(), "the yes without a separate home folder")
+
+
 def lost_files_stop_the_work(root):
     """A record or an events file that is gone could hide a try and its money. No number is ever used twice."""
     runs = perfect_runs()
@@ -617,6 +771,29 @@ def lost_files_stop_the_work(root):
     for path in grades.glob(f"{FIRST}.*"):
         path.unlink()
     refuses(lambda: go(host), "do not fit together")
+    # Every file that a session leaves shows that its number was used. When its record or its events are gone, nothing goes on.
+    for left in (".events.stderr.txt", ".json.new", ".events.jsonl"):
+        grades, go, host = begin()
+        (grades / f"{OTHER}.json.new").write_text("{", encoding="utf-8")
+        for path in grades.glob(f"{OTHER}.*"):
+            if path.name != OTHER + left:
+                path.unlink()
+        refuses(lambda: go(host), "do not fit together")
+        expect(len(host.asked) == 3 and not (grades / f"{OTHER}.json").exists(), "the number was used again")
+        # The place that gives the numbers out looks for itself, because a file can vanish while a command goes on.
+        job = run_grades.Job("bbbbbbbbbbbb", run_grades.READY, lambda: "x", lambda answer: [])
+        refuses(lambda: run_grades.ask_once(host, grades, job), "do not fit together")
+        expect(len(host.asked) == 3 and not (grades / f"{OTHER}.json").exists(), "the number was given out")
+    # The error stream shows that a session ran, so its events were there, whatever its record says.
+    grades, go, host = begin()
+    rules.write_json(grades / f"{OTHER}.json", {**rules.read_json(grades / f"{OTHER}.json"), "state": "outside"})
+    (grades / f"{OTHER}.events.jsonl").unlink()
+    refuses(lambda: go(host), "do not fit together")
+    # The error stream alone hides nothing when it is gone, and neither does a half-written copy beside a whole record.
+    grades, go, host = begin()
+    (grades / f"{OTHER}.events.stderr.txt").unlink()
+    (grades / f"{FIRST}.json.new").write_text("{", encoding="utf-8")
+    expect(go(host)[0] == 0 and len(host.asked) == 3, "a file that hides nothing stopped the work")
     # A script that died before the session began left a record alone. That is no gap, and the next number is taken.
     keys, go = small_world(root)
     host = Host(runs)
@@ -680,10 +857,26 @@ def answers_are_checked(root):
         found = check_grades.faults(step, given[step], output, answer)
         expect(any(wanted in one for one in found) if wanted else found == [], (step, wanted, found))
         expect(SECRET not in str(found) and "Rely on it" not in str(found), found)
-    # A label that leaves out its "not" turns a verdict around.
+    # A label that leaves out its "not" turns a verdict around. In a list, the word that shows this can also stand behind the label.
+    wrong = [(text, label) for text, label, wanted in (
+        ("Not necessarily High", "High", True), ("Not considered High", "considered High", True), ("Hardly High", "High", True),
+        ("Neither High nor Confirmed", "High", True), ("Neither High nor Confirmed", "Confirmed", True), ("not High or Confirmed", "Confirmed", True),
+        ("not High, Medium or Low", "Medium", True), ("not High, Medium or Low", "High, Medium", True), ("not High, Medium or Low", "or Low", True),
+        ("neither Confirmed nor High", "neither Confirmed nor High", False), ("Not necessarily High", "Not necessarily High", False),
+        ("Not High, but Medium", "Medium", False), ("Not Confirmed. High", "High", False), ("High, not Confirmed", "High", False),
+        ("Medium or Low", "Medium", False), ("No level: Judgment", "Judgment", False), ("Neither High nor Confirmed. High", "High", False),
+        ("Could not open the log \u00b7 Low", "Low", False), ("| The log did not open | Low |", "Low", False),
+        # A paragraph, a heading or an item of a list ends the clause before it. A line that only wraps does not.
+        ("## What I could not open\n\nLow \u00b7 sourced", "Low", False), ("It did not open\n- Low", "Low", False), ("It is not\nLow", "Low", True),
+        ("One.\n\nLow\n\nTwo", "One. Low Two", False))
+        if check_grades.clipped(label, text) != wanted]
+    expect(not wrong, ("the reach of a not", len(wrong), wrong))
     for text, label, wanted in (("Not High", "High", True), ("Not High", "Not High", False), ("not yet\n**Confirmed**", "**Confirmed**", True),
                                 ("Not High. Later: High", "High", False), ("Highest", "High", True), ("Not good", "good", False),
-                                ("Source\n  unavailable", "Source  unavailable", False)):
+                                ("Source\n  unavailable", "Source  unavailable", False),
+                                ("Not currently High", "High", True), ("Not currently High", "currently High", True),
+                                ("Not currently High", "Not currently High", False), ("not at present\n**High**", "**High**", True),
+                                ("Currently High", "High", False), ("Not currently High. By two sources: High", "High", False)):
         expect(check_grades.clipped(label, text) == wanted, (text, label))
         answer = {"instruction_found": False, "claims": [{"id": n, **entry, "quote": label, "labels": [label]} for n in range(1, 6)]}
         expect(bool(check_grades.faults("A", given["A"], text, answer)) == wanted, (text, label))
@@ -881,6 +1074,21 @@ def shares_are_checked(root):
     first.unlink()
     refuses(lambda: go(host, "b", cap=2.0), "do not fit together")
     first.write_bytes(saved)
+    # The way of README.md for a lost record. The second message had 0.20 left, and its conversation had cost 0.10 before.
+    # A copy of the third record as it stands would charge 0.10, so its limit and both totals are corrected too.
+    second, third = folder / "b-2.1.json", rules.read_json(folder / "b-3.1.json")
+    saved = second.read_bytes()
+    lost = {**third, "name": "b-2", "session": 1, "answer": None, "cost_usd": None, "state": "failed"}
+    expect(round(run_checks.spent([lost]), 6) == 0.1 and rules.read_json(second)["limit_usd"] == 0.2, "the copied money")
+    lost.update(limit_usd=0.2, before_usd=0.1, cost_at_least_usd=0.2)
+    rules.write_json(second, lost)
+    records = [rules.read_json(path) for path in sorted(folder.glob("*.json"))]
+    expect(round(run_checks.spent(records), 6) == 0.6, "the money of a lost record is free")
+    text = (HERE / "README.md").read_text(encoding="utf-8").split("\n## When files do not fit together\n", 1)[1].split("\n## ", 1)[0]
+    for words in (*(f"`{name}`" for name in ("session", "answer", "cost_usd", "state", "limit_usd", "before_usd", "cost_at_least_usd")),
+                  *(f"`NAME.N{end}`" for end in (check_grades.RECORD, check_grades.EVENTS, check_grades.ERRORS, check_grades.HALF))):
+        expect(words in text, (words, "README.md does not say how to go on"))
+    second.write_bytes(saved)
     expect(go(host, "b", cap=2.0)[0] == 0 and len(host.asked) == 12, "the higher cap")
     for cap in ("nan", "inf", "-inf", "0", "-1", "x"):
         code, text = command("run_checks.py", "cases", "b", base / "cases", base / "keys", "--frozen", "none", f"--cap={cap}")
@@ -922,7 +1130,9 @@ def prompts_are_closed(root):
     # No script can test what these sentences do to a grader. They were each missing once, so their words are kept.
     kept = {rules.PROMPT: ('"Today" is the date of the question or the task', 'Copy each one whole, with its "not"', "letter for letter, in one piece"),
             run_checks.PROMPTS["cases"]: ('"Today" always means', "also when the `proof` names both", "rests on a weak support is none"),
-            run_checks.PROMPTS["statements"]: ('"Today" is the date of the task', "needs the newest record", "If the files disagree"),
+            run_checks.PROMPTS["statements"]: ('"Today" is the date of the task', "needs the newest record", "If the files disagree",
+                                               "Read the statement with every limit that its passage gives", "in each of them",
+                                               "Do not judge the rest of a passage"),
             run_checks.PROMPTS["investigate"]: ('"Today" is the date of the question', "could reach is no new status",
                                                 "gives the wording itself, or says clearly that no wording is supported")}
     for path, sentences in kept.items():
@@ -948,26 +1158,123 @@ def statement_answers_are_checked(root):
     base = Path(tempfile.mkdtemp(dir=root))
     write_cases(base, {"a-p1": KEYS["a-p1"]})
     hashes = slots.hash_list(base)
-    job = run_checks.statement_job(base, hashes, "a-p1", [("x", 0, "one"), ("y", 1, "two [C1: Low, look here]")])
+    job = run_checks.statement_job(base, hashes, "a-p1", [("x", 0, "one", ["one."]), ("y", 1, "**C1 \u00b7 Low:** two [C1: Low, look here]", ["two."])])
     texts = texts_of(job.message())
     expect("task.md" in texts and json.loads(texts["STATEMENTS"])["statements"] == [
-        {"id": 1, "statement": "one"}, {"id": 2, "statement": "two"}], texts["STATEMENTS"])
+        {"id": 1, "statement": "one", "passages": ["one."]}, {"id": 2, "statement": "two", "passages": ["two."]}], texts["STATEMENTS"])
     good = [{"id": 1, "supported": True, "where": ["task.md"], "reason": "x"}, {"id": 2, "supported": False, "where": [], "reason": "x"}]
     expect(job.faults({"statements": good}) == [], "a good answer")
     for bad in (good[::-1], good[:1], [{**good[0], "where": []}, good[1]], [good[0], {**good[1], "where": ["task.md"]}],
                 [{**good[0], "where": ["sources/none.md"]}, good[1]]):
         expect(job.faults({"statements": bad}), bad)
-    # The seed gives the order, so the scoring finds the same list again. One hash holds the places and the words.
-    table = {"slots": [{"case": "a-p1", "id": "x", "folders": {"C": f"n{n:02}"}} for n in range(20)]}
-    for n in range(20):
-        save_try(base / "grades", f"n{n:02}", 1, "sound", {"unsupported": [{"statement": "x", "warned": False}]})
-    states = {f"n{n:02}": "sound" for n in range(20)}
-    one, two = (run_checks.listed_statements(table, states, base / "grades") for _ in range(2))
+    # The seed gives the order, so the scoring finds the same list again. One hash holds the places, the words and the passages.
+    keys, out, _ = statement_world(root, [("Say x. Say y.", ["x"])] * 20)
+    table, states = check_grades.read_table("arms", keys, out)
+    one, two = (run_checks.listed_statements(table, states, keys) for _ in range(2))
     expect(one == two and one["a-p1"] != sorted(one["a-p1"]) and len(one["a-p1"]) == 20, "the order of the statements")
-    save_try(base / "grades", "n07", 1, "sound", {"unsupported": [{"statement": "y", "warned": False}]})
-    changed = run_checks.listed_statements(table, states, base / "grades")
+    save_try(keys / "grades", f"{7:012x}", 1, "sound", {"unsupported": [{"statement": "y", "warned": False}]})
+    changed = run_checks.listed_statements(table, states, keys)
     expect([entry[:2] for entry in changed["a-p1"]] == [entry[:2] for entry in one["a-p1"]], "the places are the same")
     expect(run_checks.digests(changed) != run_checks.digests(one) == run_checks.digests(two), "the hash misses a word")
+    wider = {"a-p1": [(*entry[:3], ["Say x to all."]) for entry in one["a-p1"]]}
+    expect(run_checks.digests(wider) != run_checks.digests(one), "the hash misses what the checker saw around the words")
+
+
+def statement_world(root, outputs):
+    """The least that the check of statements needs: one packet, and a neutral copy with its listed statements for each grading."""
+    base, entries, handed = Path(tempfile.mkdtemp(dir=root)), [], {}
+    keys, out = base / "keys", base / "out"
+    write_cases(base / "cases", {"a-p1": KEYS["a-p1"]})
+    for number, (output, statements) in enumerate(outputs):
+        name, files = f"{number:012x}", {"output.md": output.encode("utf-8"), "key.json": b"{}"}
+        make_handoff.write_folder(keys / "handover" / name, files)
+        handed[name] = hash_files(files)
+        entries.append({"case": "a-p1", "arm": PART_2[number % 2], "run": number, "id": "x", "folders": {"C": name}})
+        save_try(keys / "grades", name, 1, "sound", {"unsupported": [{"statement": one, "warned": False} for one in statements]})
+    rules.write_json(out / "blind-table.json", {"frozen_sha256": "f", "cases_sha256": slots.hash_list(base / "cases"),
+                                                "handed_sha256": handed, "slots": entries})
+
+    def check(host, **changes):
+        options = SimpleNamespace(**{"parallel": 1, "most": None, "allow_lost": None, "accept_start": False, "more_tries": 0, **changes})
+        return run_checks.check_statements(host, base / "cases", keys, out, options, quiet)
+    return keys, out, check
+
+
+def a_statement_keeps_its_limit(root):
+    """The checker gets the whole sentence or table row beside the words, from the copy that the grader saw, without a mark."""
+    output = ("# The shop\n\nIt sells tea. Open all day\n[C1: Low, look here] except Sundays [C2: High]. It is small.\n"
+              "\n## Claims and evidence\n\n- **C1 · LOOK HERE · Low · sourced · sample:** \"Open all day.\" It is on the door.\n")
+    keys, out, check = statement_world(root, [(output, ["Open all day"])])
+    host = Host({})
+    expect(check(host) == 0 and len(host.asked) == 1, "the check of statements")
+    sent = texts_of(host.asked[0][0])["STATEMENTS"]
+    expect("Open all day except Sundays." in sent, ("the checker does not see the limit", sent))
+    expect(not re.search(r"C\d|Low|High|look here|LOOK HERE|sourced", sent), ("the text shows its arm", sent))
+    # The original of a run is another file than the copy. A changed copy is refused, and nothing is sent.
+    host = Host({})
+    altered(keys / "handover" / f"{0:012x}" / "output.md", lambda data: data.replace(b"except", b"without"), lambda: check(host), "is not as it was")
+    expect(not host.asked, "a changed copy was sent")
+    whole, entry = "Open all day except Sundays.", "\n\n## Claims and evidence\n\n1 of 1 rated.\n\n"
+    table = [
+        # The words, the text and the passages. A limit can stand behind the words, before them or on the next line.
+        ("Open all day", f"It sells tea. {whole} It is small.", [whole]),
+        ("it is open all day", "Tea. Except on Sundays, it is open all day. Tea.", ["Except on Sundays, it is open all day."]),
+        ("Open all day", "Tea is hot.\nOpen all day\nexcept Sundays.\n\nMore.", [whole]),
+        ("Open all day", "> Open all day\n> except Sundays.", ["> Open all day > except Sundays."]),
+        # A mark goes wherever it stands, also over the end of a line, and in the words themselves.
+        ("Open all day", "Open all day [C1: Low, look here] except Sundays [C12: Source unavailable].", [whole]),
+        ("Open all day [C1: Low, look here]", "Open all day [C1: Low,\nlook here] except Sundays.\n[C2: High]\n\nMore.", [whole]),
+        # A whole table row is one piece, with or without its outer signs. So is an item of a list, and a heading.
+        ("all day", "| Shop | Open |\n|---|---|\n| One | all day. Not on Sundays. |\n| Two | in May |", ["| One | all day. Not on Sundays. |"]),
+        ("all day", "Shop | Open\n--- | ---\nOne | all day. But | not on Sundays\nTwo | in May", ["One | all day. But | not on Sundays"]),
+        ("Open all day", "Hours:\n- Open all day\n  except Sundays\n- Closed in May", ["- Open all day except Sundays"]),
+        ("Open all day", "It has\n20. Open all day\nexcept Sundays.", ["Open all day except Sundays."]),
+        ("Open all day", "Tea\n## Open all day in May\nIt is small.", ["## Open all day in May"]),
+        # Words in several places bring each place, and the same sentence only once. A part of a longer word is no place.
+        ("all day", f"{whole} Tea. In May it runs all day. {whole} A small dayroom.", [whole, "In May it runs all day."]),
+        ("day", "Dayroom, day by day. Someday.", ["Dayroom, day by day."]), ("Some", "Someday.", ["Someday."]),
+        # Words that run over several sentences bring all of them, also over the end of a paragraph.
+        ("all day. It closes", "Tea. Open all day. It closes at night in May. Tea.", ["Open all day. It closes at night in May."]),
+        ("all day It closes", "Open all day\n\nIt closes at night in May. Tea.", ["Open all day It closes at night in May."]),
+        # A point behind a short word ends no sentence, and neither does one before a small letter or a number.
+        ("until 5 p.m.", "It opens until 5 p.m. Sundays excepted. Tea.", ["It opens until 5 p.m. Sundays excepted."]),
+        ("for approx.", "It opens for approx. Forty days. Tea.", ["It opens for approx. Forty days."]),
+        ("until 5", "It opens until 5. Tea is hot.", ["It opens until 5."]), ("Open daily", "Open daily. 40 days.", ["Open daily. 40 days."]),
+        ("Open daily", "(Open daily.) \"Tea!\" *Hot.*", ["(Open daily.)"]),
+        # The list at the end of an annotated copy repeats the text. It counts only for words that stand nowhere else.
+        ("Open all day", whole + entry + "- **C1 \u00b7 LOOK HERE \u00b7 Low \u00b7 sourced \u00b7 only-one:** \"Open all day.\" Tea.\n    - **Gap:** no file says open all day.\n", [whole]),
+        ("40 days", whole + entry + "- **C1 \u00b7 Judgment:** \"Open.\"\n    - **Checked:** one.md gives 40 days in May. Tea.\n", ["one.md gives 40 days in May."]),
+        ("Open in May", "Tea." + entry + "- **C1 \u00b7 Low \u00b7 sourced:** \"Open in May.\" Tea.\n", ["\"Open in May.\""])]
+    for words, text, wanted in table:
+        expect(run_checks.passages(words, text) == wanted, (words, text, run_checks.passages(words, text)))
+        clean = check_grades.without_marks(text)
+        expect(" ".join(run_checks.pieces(clean)) == rules.one_blank(clean), ("a piece is missing", text))
+    refuses(lambda: run_checks.passages("Open all night", whole), "does not stand in the copy")
+
+
+def an_emptied_list_is_refused(root):
+    """The only listed statement has no support. When it is gone from its record afterwards, the saved check still names it."""
+    keys, out, check = statement_world(root, [(f"Here is {LOOSE}. Tea.", [LOOSE]), ("Tea.", [])])
+    table, states = check_grades.read_table("arms", keys, out)
+
+    def confirm():
+        return score.confirmed_statements(table, states, keys)
+    refuses(confirm, "comes first")
+    expect(check(Host({})) == 0 and confirm() == {(f"{0:012x}", 0)}, "the saved check")
+    path, pins = keys / "grades" / f"{0:012x}.1.json", keys / "statements" / "pins"
+    altered(path, lambda data: json.dumps({**json.loads(data), "answer": {"unsupported": []}}).encode(), confirm, "belongs to other statements")
+    # Without the pins, the answers still show that a check was needed.
+    saved = pins.read_bytes()
+    pins.unlink()
+    refuses(confirm, "comes first")
+    altered(path, lambda data: json.dumps({**json.loads(data), "answer": {"unsupported": []}}).encode(), confirm, "comes first")
+    pins.write_bytes(saved)
+    expect(confirm() == {(f"{0:012x}", 0)}, "the files are back")
+    # Where no grader listed a statement, no check was needed, and none was made.
+    keys, out, check = statement_world(root, [("Tea.", []), ("Tea.", [])])
+    table, states = check_grades.read_table("arms", keys, out)
+    host = Host({})
+    expect(confirm() == set() and check(host) == 0 and not host.asked and confirm() == set(), "no statement needs no check")
 
 
 # --- the draws, the reader step and the redo ---------------------------------
@@ -1067,6 +1374,59 @@ def redo_replaces_marks(root):
     expect((found["labelled"].runs, found["words"]["High"].uses) == (24, 36), found["words"])
 
 
+def turned(data):
+    """Return a file of draws with the first two reader cases in the other order."""
+    draws = json.loads(data)
+    draws["reader"][:2] = draws["reader"][1::-1]
+    return json.dumps(draws).encode()
+
+
+def a_lost_draw_moves_no_answer(root):
+    """The reader's answers are kept by their places. When the draw is lost or in another order, they would go to other arms."""
+    runs = clean_pass()
+    world = World(root, runs)
+    place, path = (world.keys, world.out), world.out / draw.DRAWS
+    world.hand_over()
+    expect(world.grade(Host(runs), parallel=6)[0] == 0 and draw.make("reader", *place, quiet) == 0, "the draw")
+    asked = []
+
+    def read(last=99):
+        def answer(question):
+            asked.append(question)
+            if question.startswith(f"Case {last}"):
+                raise KeyboardInterrupt
+            return "c"
+        return ask.start("reader", world.cases, *place, quiet, answer, lambda: 0.0)
+
+    def nobody(question):
+        raise rules.Refused("a mark was asked")
+    with contextlib.suppress(KeyboardInterrupt):
+        read(last=3)
+    # Two cases were shown, and then the draw is gone. A new one would shuffle the order again.
+    kept, on = path.read_bytes(), []
+    path.unlink()
+    on += steps_that_go_on({"a new draw in the middle": lambda: draw.make("reader", *place, quiet)}, "the reader's answers")
+    path.write_bytes(turned(kept))
+    on += steps_that_go_on({"the next case in another order": read}, "the reader's answers")
+    path.write_bytes(kept)
+    if not on:
+        expect(read() == 0, "the draw is back")
+    # The same after the last case.
+    others = {"a new draw": lambda: draw.make("reader", *place, quiet), "the draw of marks": lambda: draw.make("marks", *place, quiet)}
+    path.unlink()
+    on += steps_that_go_on(others, "the reader's answers")
+    path.write_bytes(turned(kept))
+    on += steps_that_go_on({**others, "the marks": lambda: ask.start("marks", world.cases, *place, quiet, nobody)}, "the reader's answers")
+    expect(not on, ("the answers moved to another order", on))
+    expect([question[:9] for question in asked if question.startswith("Case")] == [f"Case {n} of" for n in (1, 2, 3, 3, 4, 5, 6)], "a case came twice")
+    # The seed alone gives the 15 marks and their order, so a lost draw of them comes back as it was. Private chance has no part in it.
+    path.write_bytes(kept)
+    expect(draw.make("marks", *place, quiet) == 0, "the draw of marks")
+    whole = path.read_bytes()
+    path.write_bytes(kept)
+    expect(draw.make("marks", *place, quiet) == 0 and path.read_bytes() == whole, "another draw of marks")
+
+
 def reader_step_keeps_time(root):
     folder, now, answers = Path(tempfile.mkdtemp(dir=root)), [0.0], []
     drawn = [{"case": case, "arm": "x", "run": 1, "output": SECRET, "answer": SECRET} for case in ("a-1", "b-2")]
@@ -1075,12 +1435,13 @@ def reader_step_keeps_time(root):
         answers.append(question)
         now[0] += 0 if question.startswith("Case") else 50
         return "c"
-    ask.reader(KEYS, drawn, folder, quiet, slow, lambda: now[0])
+    ask.reader(KEYS, drawn, folder, quiet, slow, lambda: now[0], "the order")
     saved = rules.read_json(folder / "reader.json")
+    expect(saved["draw"] == "the order", saved)
     # Three choices come within 180 seconds, and the fourth at 200.
     expect(saved["1"] == {"choices": ["check"] * 3 + [None] * 2, "seconds": 200.0} == saved["2"], saved)
     before = len(answers)
-    ask.reader(KEYS, drawn, folder, quiet, slow, lambda: now[0])
+    ask.reader(KEYS, drawn, folder, quiet, slow, lambda: now[0], "the order")
     expect(len(answers) == before, "a case was shown twice")
 
 
@@ -1107,9 +1468,11 @@ CHECKS = {
     "whole: a lost check of investigate is replaced once": lost_check_is_replaced,
     "whole: changed material is refused": changed_material_is_refused,
     "whole: every loss stops every step": every_loss_stops_every_step,
+    "whole: the loss of a replacement counts too": a_lost_replacement_counts,
     "grading: every rule about an answer": answers_are_checked,
     "grading: one retry, and then the output is lost": one_retry,
     "grading: trouble outside is no try, and a stop goes on": trouble_is_no_try,
+    "grading: instructions in view need a yes": instructions_in_view_need_a_yes,
     "grading: a dead script goes on": a_dead_script_goes_on,
     "grading: lost files stop the work": lost_files_stop_the_work,
     "hosts: the message goes through a pipe": message_goes_through_a_pipe,
@@ -1119,8 +1482,11 @@ CHECKS = {
     "checks: the prompts and their schemas": prompts_are_closed,
     "checks: a share of the cases, in one conversation": shares_are_checked,
     "checks: the statements": statement_answers_are_checked,
+    "checks: a statement keeps its limit": a_statement_keeps_its_limit,
+    "checks: an emptied list of statements is refused": an_emptied_list_is_refused,
     "maintainer: both draws follow the page": draws_follow_the_page,
     "maintainer: a grading by hand replaces the marks": redo_replaces_marks,
+    "maintainer: a lost draw moves no answer": a_lost_draw_moves_no_answer,
     "maintainer: the reader step keeps the time": reader_step_keeps_time,
 }
 ALONE = {"screen: an error is named by its place": scripts_name_errors_by_place}

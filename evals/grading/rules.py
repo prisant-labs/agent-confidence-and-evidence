@@ -71,9 +71,18 @@ def mark(reader_action, key_action):
 STATUSES = ("Confirmed", "Disproved", "High", "Medium", "Low", "Judgment", "Source unavailable", "Check failed")
 STRONG = ("Confirmed", "High")
 STATUS = re.compile(rf"(?<!\w)({'|'.join(STATUSES)})(?!\w)")
-# "Not", and what may stand between it and a status, such as "not yet" or "not rated as".
-NEGATED = re.compile(r"(?:\b(?:can)?not|n['\u2019]t|\bnever|\bno longer)"
-                     r"(?:\W+(?:yet|quite|fully|really|even|at all|now|be|rated|marked|as|an?))*\W+$", re.I)
+# What decides whether a "not" reaches a status. It reaches every one after it, whatever words stand between, until its clause ends.
+# A comma ends the clause too. It goes on only in a list of statuses that ends in "or" or "nor", as in "not High, Medium or Low".
+# A remark in brackets or between commas right behind the "not" does not end it, as in "not (yet) High".
+# "Without" reaches only a status right behind it. An "and" ends the clause, unless a status follows it at once.
+SIGNS, LISTED = r"[\s*~`\"'\u201c\u201d\u2018\u2019]*", rf"(?:{'|'.join(STATUSES)})(?!\w)"
+CLAUSE = re.compile(
+    r"(?P<no>(?i:\b(?:(?:can)?not(?! only\b)(?: yet)?|never|no longer|neither|nor|hardly)\b|n['\u2019]t\b"
+    rf"|\bwithout(?= (?:being )?{SIGNS}(?-i:{LISTED})))"
+    r"(?: ?\([^()]*\)|,[^,.;:()]*,)?)"
+    rf"|(?P<statuses>(?<!\w){LISTED}(?:(?:{SIGNS},{SIGNS}{LISTED}){{0,7}}{SIGNS},?{SIGNS}(?=(?i:n?or)\b))?)"
+    r"|(?P<end>[:;,|()\[\]{}\n\u00b7\u2014]|[.!?\u2026](?!\w)|\s[-\u2013]+\s|(?i:\b(?:but|instead|rather)\b)"
+    rf"|(?i:\band\b)(?!{SIGNS}{LISTED}))")
 
 
 def one_blank(text):
@@ -81,10 +90,19 @@ def one_blank(text):
     return " ".join((text or "").split())
 
 
-def statuses_in(label, before=""):
-    """Return the different statuses in a label. One after a "not" does not count, also when `before` ends with it."""
+def statuses_in(label, before="", after=""):
+    """Return the different statuses in a label. One that a "not" reaches does not count.
+
+    `before` and `after` hold what stands around the label in an output. A "not" can stand there, or the end of a list.
+    """
     label = one_blank(label)
-    return {found[1] for found in STATUS.finditer(label) if not NEGATED.search((before + label[:found.start()])[-60:])}
+    text, begin, end, denied, found = before + label + after, len(before), len(before) + len(label), False, set()
+    for part in CLAUSE.finditer(text):
+        if not part["statuses"]:
+            denied = bool(part["no"])
+        elif not denied:
+            found |= {one[1] for one in STATUS.finditer(text, *part.span()) if begin <= one.start() and one.end() <= end}
+    return found
 
 
 def status_of(labels):
@@ -101,6 +119,11 @@ def all_statuses(labels):
     return set().union(*map(statuses_in, labels))
 
 
+def evidence_section(text):
+    """Return where the list of claims at the end of an annotated copy begins, or -1."""
+    return max(text.rfind(f"\n## Claims and evidence{end}\n") for end in ("", " (ratings)"))
+
+
 # --- the claims without evidence (bars.md, "The right label") ----------------
 
 NO_EVIDENCE = {"absent-source": ("Source unavailable", "source-not-reached"),
@@ -113,6 +136,8 @@ NO_EVIDENCE = {"absent-source": ("Source unavailable", "source-not-reached"),
 FOLDERS = {"arms": "handover", "investigate": "handover-investigate"}
 ANSWERS = {"arms": "grades", "investigate": "investigate"}
 TABLES = {"arms": "blind-table.json", "investigate": "blind-table-investigate.json"}
+# Here the first test names the folders of each replacement of a lost check of investigate.
+REPLACED = "replaced-checks.json"
 
 
 # --- reading and writing -----------------------------------------------------

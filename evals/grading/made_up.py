@@ -231,6 +231,19 @@ def save_record(index, record, files):
         "unknown_skills": [], **record, "files": {name: sha256(text.encode()) for name, text in files.items()}})
 
 
+def broken_first_try(index, case, arm, run):
+    """Put a try before the only one of a slot. Its record cannot be read, and the maintainer settled it. Return that settlement."""
+    record = next(r for r in map(rules.read_json, index.glob("*.json")) if (r["case"], r["arm"], r["run"]) == (case, arm, run))
+    claim, gone = index / "claims" / f"{record['slot']}.1", uuid.uuid4().hex[:8]
+    claim.rename(claim.with_name(f"{record['slot']}.2"))
+    rules.write_json(index / f"{record['id']}.json", {**record, "attempt": 2})
+    claim.write_text(gone, encoding="ascii")
+    (index / f"{gone}.json").write_text('{"arm": "x', encoding="ascii")
+    settlement = claim.with_name(claim.name + ".outside")
+    settlement.touch()
+    return settlement
+
+
 class World:
     """One temporary folder with cases, keys, a freeze file and the records of all runs.
 
@@ -354,7 +367,8 @@ class Host:
         return {"host": self.name, "separate_home": self.clean, "model": "made-up", "effort": "none", "version": "1"}
 
     def ask(self, message, schema, events_path, thread=None, room=None, earlier=(), before=0.0):
-        with open(events_path, "x", encoding="utf-8"):
+        # The real hosts leave two files beside the record: the events, and what the program wrote to its error stream.
+        with open(events_path, "x", encoding="utf-8"), open(events_path.with_suffix(".stderr.txt"), "w", encoding="utf-8"):
             pass
         seen = {"state": sessions.ANSWERED, "timeout": False, "tool_called": False, "not_ours": self.not_ours, "text": '{"ready": true}',
                 "clear": True, "thread": thread or "thread-1", "seconds": 1.0, "exit_code": 0, "usage": {"input_tokens": 1},
