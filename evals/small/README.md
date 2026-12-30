@@ -14,7 +14,7 @@ It needs what the full test needs: Python 3.11 or later, and signed-in `claude` 
 
 ## Before the first step
 
-1. **The maintainer approves the pass marks and names the person for step 9.** By then the maintainer has seen nine of the proofs, so someone else is better.
+1. **The maintainer approves the pass marks and names the person for step 9.** That can be the maintainer, who has seen nine of the proofs by then.
 2. **Freeze, before any case is written.** Run these from the root of the repository, because the printed paths start there. The third command compares the file with everything that the later steps need.
 
    ```

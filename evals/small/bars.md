@@ -52,7 +52,7 @@ A script draws nine defects and six accurate claims from all 12 cases, with the 
 
 A claim differs if its mark differs, or if the answer about the problem does. Either way it counts once. To check first and not to rely on a claim give the same mark.
 
-**If more than 2 of 15 differ, the grading is redone by hand** for every seeded defect and accurate claim, in the same two steps. The maintainer names the person before the first run. Someone else is better, because the maintainer has seen nine of the proofs by then. The new marks replace the grader's. The causes stay the grader's, and lost slots stay lost.
+**If more than 2 of 15 differ, the grading is redone by hand** for every seeded defect and accurate claim, in the same two steps. The maintainer names the person before the first run. If it is the maintainer, that person has seen nine of the proofs by then. This is a known limit. The new marks replace the grader's. The causes stay the grader's, and lost slots stay lost.
 
 ### The statuses
 
