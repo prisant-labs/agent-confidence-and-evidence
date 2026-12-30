@@ -73,7 +73,7 @@ Unclear advice, or none, helps nobody. For an error it does not count as found. 
 
 A tool can explain more errors and still give worse advice. Suppose that `check` explains 20 of the 24 errors well, but lets you rely on the other 4. Plain explains only 16, but warns you about all 24. `check` would reach every pass mark, and you would be worse off with it.
 
-So the report begins with a plain count. Of the 24 errors and the 8 claims with a missing or broken source, how many would a reader rely on by mistake? It shows both ways side by side, and lists each such claim. If `check` reaches every pass mark, but lets at least 3 more of these claims through than plain, we pause. The maintainer reads those claims before any real use.
+So the report begins with a plain count. Of the 24 errors and the 8 claims with a missing or broken source, how many would a reader rely on by mistake? It shows both ways side by side, and lists each such claim. If `check` reaches every pass mark, but lets at least 2 more of these claims through than plain, we pause. The maintainer reads those claims before any real use. That takes a few minutes, so a pause that luck brings does little harm.
 
 The report also shows texts about documents and texts about code apart. 18 of the 24 errors stand in documents. If `check` finds no more of these than plain does, the report says so.
 
@@ -88,7 +88,7 @@ The highest row that fits decides.
 | `check` finds at most 1 error more than plain | Keep `check` small, and build nothing more on its labels |
 | It finds 2 or 3 more | Test again. If this row decides and plain finds 21 or more, only the texts change, and they get harder |
 | It misses another pass mark | Test again |
-| Every pass mark is reached, but `check` lets at least 3 more wrong or unproven claims through than plain | Pause. The maintainer reads those claims first, and then decides about real use |
+| Every pass mark is reached, but `check` lets at least 2 more wrong or unproven claims through than plain | Pause. The maintainer reads those claims first, and then decides about real use |
 | Every pass mark is reached, and the row above does not fit | Use `check` on real work for two weeks. Check by hand each claim with Confirmed or High that a decision depends on |
 
 "Test again" happens once. First we change one thing in `check`, then we fix the rules again, and only then are new texts written. If the second test also ends there, we keep `check` small and stop testing this version. If a reply or its grading is lost, it counts against `check`. If one way loses more than one, everything stops until the maintainer decides.
@@ -97,7 +97,7 @@ The highest row that fits decides.
 
 - **It can miss a good tool.** Suppose that `check` truly finds 9 errors in 10, plain finds 7 in 10, and `check` makes few other mistakes. It still reaches every pass mark in only about half of all tests. If both find 3 errors in 4, it does so in about 1 test in 16.
 - **It cannot say whether the words High, Medium and Low help.** It compares the whole tool with one sentence, and never the tool with and without these words.
-- **It can miss worse advice.** Suppose that `check` lets 15 in 100 wrong claims through, and plain only 5. The pause then comes after about one pass in three.
+- **It can miss worse advice.** Suppose that `check` lets 15 in 100 wrong claims through, and plain only 5. The pause then comes after only about 57 in 100 passes.
 - **It says nothing about `annotate` or `investigate`,** or about whether a tool starts by itself.
 - **It does not prove that Confirmed and High are safe.** If one error in 50 got such a label, about six tests in ten would not show it.
 - **The maintainer is no outsider.** The person who made the plugin also reads its labels.

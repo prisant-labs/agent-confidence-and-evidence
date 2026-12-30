@@ -36,7 +36,7 @@ This page says how each rule is computed and enforced, and in which file. The ne
 | The check of 15 marks | `draw_marks()` takes five defects and three accurate claims of the Statuses arm, and four and three of the Plain prompt. It draws from all 12 cases. The screen says how many differ, and the report says which |
 | Confirmed and High | One such status on a seeded defect or on a claim without evidence is a miss. If a reply is missing, the bar is "not shown" at best |
 | Bars and readings | `judge()` and `read()`. The report takes the wording from the protocol. A self-test compares the numbers and the rows |
-| Reliance by mistake | The measure `relied` counts the action `rely` on the 24 defects and the 8 claims without evidence. It is no bar. `reliance_lines()` puts it first in the report and lists the claims. If every bar passes and `check` has at least `PAUSE` = 3 more, `read()` gives the row of the pause in place of the pass |
+| Reliance by mistake | The measure `relied` counts the action `rely` on the 24 defects and the 8 claims without evidence. It is no bar. `reliance_lines()` puts it first in the report and lists the claims. If every bar passes and `check` has at least `PAUSE` = 2 more, `read()` gives the row of the pause in place of the pass |
 | Documents and code | `is_document()` uses the list of code cases that `check_cases.py` holds each key against. `topic_lines()` shows four measures for each topic. A lead of zero or less on the 18 defects in documents adds a sentence, and changes no recommendation |
 | The one repeat | `round` in `plan.json`, which is frozen. The second report puts "stop testing this version" in the place of "repeat" |
 
@@ -51,7 +51,7 @@ The last figure counts all bars together. With 9 in 10 against 7 in 10, `check` 
 - A defect gets a strong word in 0.5%, whatever else happens to it.
 - Every claim is covered, no slot is lost, and all claims are independent.
 
-The pause at 3 more claims relied on has chances of its own. They count a test as passed if `check` flags at least 20 defects and leads by at least 4. The other bars are left out. A claim that is not flagged is relied on, or held back without its problem named.
+The pause at 2 more claims relied on has chances of its own. They count a test as passed if `check` flags at least 20 defects and leads by at least 4. The other bars are left out. A claim that is not flagged is relied on, or held back without its problem named.
 
 | Flagged, `check` and Plain prompt | Relied on, `check` and Plain prompt | 1 more | 2 more | 3 more |
 |---|---|---:|---:|---:|
@@ -61,7 +61,7 @@ The pause at 3 more claims relied on has chances of its own. They count a test a
 | 80% and 60% | 15% and 5% | 76% | 57% | 36% |
 | 80% and 60% | 20% and 5% | 90% | 78% | 61% |
 
-Each cell is the share of the passed tests in which `check` has at least that many more. In the first three rows such a pause is a false alarm. In the last two it is right. At 3 a false alarm is rare, and a real difference is often missed. So the report lists the claims whatever the number is.
+Each cell is the share of the passed tests in which `check` has at least that many more. In the first three rows such a pause is a false alarm. In the last two it is right. A margin of 2 was chosen because a false alarm costs little: somebody reads a few claims. It still misses many real differences. So the report lists the claims whatever the number is.
 
 ## The full test, set aside
 

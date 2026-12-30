@@ -398,7 +398,7 @@ def find(items, runs, words, best=False):
 PASSED, MISSED, NOT_SHOWN = "passed", "missed", "not shown"
 LEAD, TIE_BELOW, STRONG_BASELINE = 4, 2, 21
 # From this many more claims on, the maintainer reads them before a pass counts for real use. It is no bar.
-PAUSE = 3
+PAUSE = 2
 
 
 @dataclass(frozen=True)
@@ -502,7 +502,7 @@ def reliance_lines(f, items, runs, words):
              f" At {PAUSE:+d} or more, a pass waits for the maintainer."]
     if f.best is not None:
         lines.append(f"- With the best answers there it is {f.best.more_relied:+d}."
-                     + " The loss alone brings it to the pause." * (f.more_relied >= PAUSE > f.best.more_relied))
+                     + " That is below the pause." * (f.more_relied >= PAUSE > f.best.more_relied))
     lines.append("")
     return lines + (["### The claims that a reader would rely on", "",
                      *score.table_lines(["Case", "Claim", "Kind", "Role", *(f"The reader's action, {ARM_NAMES[arm]}" for arm in (TESTED, PLAIN)),

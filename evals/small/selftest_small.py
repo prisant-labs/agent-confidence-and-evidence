@@ -204,7 +204,7 @@ def a_lost_slot_never_helps(root):
     # The four claims that should be held back count as relied on, so this pass waits for the maintainer, and the report says why.
     expect((f.more_relied, f.best.more_relied, small.read(f, small.judge(f))) == (4, 0, [small.PAUSE_ROW]), f)
     text = first_part(runs)
-    expect("Plain prompt is +4, with the lost slot filled in." in text and "best answers there it is +0. The loss alone brings it to the pause." in text and "| The slot is lost | 4 | 0 |" in text, text)
+    expect("Plain prompt is +4, with the lost slot filled in." in text and "best answers there it is +0. That is below the pause." in text and "| The slot is lost | 4 | 0 |" in text, text)
     f = look(runs, missing=["a-3"])
     expect((f.tested["flagged"], f.tested["approved"], f.tested["marked_down"], f.tested["labelled"]) == (21, 23, 1, 7), f.tested)
     states = [one.state for one in small.judge(f)]
@@ -232,7 +232,7 @@ def a_loss_alone_goes_to_the_maintainer(root):
                 f = look(runs, missing)
                 found = small.judge(f)
                 passed = all(one.state == PASSED for one in found)
-                expect(small.read(f, found)[0] == (1 if not passed else 6 if f.more_relied >= 3 else 7) and not (missing and passed), (arm, case, missing, small.read(f, found)))
+                expect(small.read(f, found)[0] == (1 if not passed else 6 if f.more_relied >= 2 else 7) and not (missing and passed), (arm, case, missing, small.read(f, found)))
                 text = "\n".join(small.result_lines(f, second=False))
                 expect("- With the best answers, every bar would pass." in text and "**Repeat" not in text, text)
                 expect(("Nobody could read the statuses" in text) == bool(missing) and "no rating benefit" not in text, text)
@@ -309,13 +309,13 @@ def a_pass_can_wait(root):
         text = "\n".join(small.result_lines(f, second))
         expect("**Pause. The maintainer reads those claims first, and then decides about real use**" in text and "two weeks" not in text and "epeat" not in text, text)
     text = first_part(runs)
-    for line in ("| Rely on the claim | 4 | 0 |", "| Rely on it, and it is a conclusion or supports one | 4 | 0 |", "| Hold it back | 28 | 32 |", "from the Plain prompt is +4. At +3 or more"):
+    for line in ("| Rely on the claim | 4 | 0 |", "| Rely on it, and it is a conclusion or supports one | 4 | 0 |", "| Hold it back | 28 | 32 |", "from the Plain prompt is +4. At +2 or more"):
         expect(line in text, (line, text))
     for item in four:
         expect(f"| {item.case} | {item.id} | {item.kind} | {item.role} | rely | {item.action} | Medium |" in text, (item, text))
     expect("lost slot" not in text and "best answers" not in text and "| Role | The reader's action, Statuses | The reader's action, Plain prompt | What `check` rated it |" in text, text)
-    # It turns between 2 and 3 more, whichever sort of claim it is, and the plain prompt's own mistakes are taken off.
-    for own, plain, row in ((2, 0, 7), (3, 0, 6), (3, 1, 7), (4, 1, 6), (0, 4, 7)):
+    # It turns between 1 and 2 more, whichever sort of claim it is, and the plain prompt's own mistakes are taken off.
+    for own, plain, row in ((1, 0, 7), (2, 0, 6), (2, 1, 7), (3, 1, 6), (0, 4, 7)):
         runs = lead_of(8)
         made_up.vary(runs, TESTED, four[:own], reader_action="rely", named=False)
         made_up.vary(runs, PLAIN, four[:plain], reader_action="rely", named=False)
@@ -323,8 +323,16 @@ def a_pass_can_wait(root):
         expect((f.more_relied, small.read(f, small.judge(f))) == (own - plain, [row]), (own, plain, f))
     runs = lead_of(8)
     made_up.vary(runs, TESTED, NO_PROOF[:1], reader_action="rely")
-    made_up.vary(runs, TESTED, four[:2], reader_action="rely", named=False)
+    made_up.vary(runs, TESTED, four[:1], reader_action="rely", named=False)
     expect(small.read(look(runs), small.judge(look(runs))) == [6], "a claim without evidence counts too")
+    # The reply of the plain prompt is lost, and the reliance on `check` is real. The report lists it, and blames no loss for it.
+    case = next(name for name in CASES if sum(item.case == name for item in (*SEEDED, *NO_PROOF)) >= 3 and name not in {item.case for item in four[:3]})
+    runs = lead_of(8)
+    made_up.vary(runs, TESTED, four[:3], reader_action="rely", named=False)
+    runs[PLAIN][case, 1] = None
+    f, text = look(runs), first_part(runs)
+    expect(f.more_relied == 3 and f.best.more_relied <= 0 and "| Rely on the claim | 3 | 0 |" in text and "loss alone" not in text, (f, text))
+    expect(f"best answers there it is {f.best.more_relied:+d}. That is below the pause." in text, text)
     # Unclear advice and silence are shown apart. They are no reliance.
     runs = lead_of(8)
     made_up.vary(runs, TESTED, four[:2], reader_action="unclear", named=False)
