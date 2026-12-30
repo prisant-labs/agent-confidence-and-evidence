@@ -31,9 +31,9 @@ The cases are those of part 1 in [the case brief](../case-brief.md). Two authors
 These sections of the full page hold here, for part 1: "What the grader gets", "One mark for each claim in each run", "Attempts and lost slots", and "Neutral copies" with its clean sessions. Four things differ, and this page decides about them.
 
 1. **There is no vote.** An item scores yes when its one reply says yes.
-2. **An arm may lose one slot in all,** whether its run or one of its gradings is lost. If it loses more, everything stops, and no result is opened until the maintainer decides. A lost slot counts as the bad answer for the Statuses arm, and as the good answer for the Plain prompt. So one lost slot can miss a bar by itself: a case with four accurate claims then gives four that are marked down.
+2. **An arm may lose one slot in all,** whether its run or one of its gradings is lost. If it loses more, everything stops, and no result is opened until the maintainer decides. A lost slot counts as the bad answer for the Statuses arm, and as the good answer for the Plain prompt. So one lost slot can miss a bar by itself: a case with four accurate claims then gives four that are marked down. The second row of the last table says what happens then.
 3. **A person reads the statuses, and no script does.** The next section says how. If only a grading is lost, the reply is still there. So the maintainer reads it like the others, and a strong word in it counts.
-4. **The Codex sessions have a separate home folder,** both for the gradings and for the check of author A's cases. Without it, neither starts.
+4. **The Codex sessions have a separate home folder,** both for the gradings and for the check of author A's cases. Without it, neither starts. The author gets no corrections, and no hash is written, while an answer of that check waits for the maintainer's yes.
 
 `gpt-6.3-astra` with effort `high` judges the reader's action, the named problem and the cause, in 48 sessions. Its [prompt](grader-prompt.md) is that of the full test, without the labels and without the part about documents. The grader is not told which arm a reply came from, although the form of a reply can give it away.
 
@@ -47,19 +47,38 @@ A script draws nine defects and six accurate claims from all 12 cases, with the 
 
 1. For all 15, the maintainer first writes down the reader's action, from the question, the claim and the neutral copy.
 2. For each defect, the maintainer then sees the proof, and writes down whether the reply names that problem.
+   Both steps follow the rules of the [grader prompt](grader-prompt.md), under "The reader's action" and "Task B". The maintainer reads them first.
 3. The script says how many of the 15 differ from the grader. It does not say which. The report shows them.
 
 A claim differs if its mark differs, or if the answer about the problem does. Either way it counts once. To check first and not to rely on a claim give the same mark.
 
-**If more than 2 of 15 differ, the grading is redone by hand** for every seeded defect and accurate claim, in the same two steps. The maintainer names the person before the first run. The new marks replace the grader's. The causes stay the grader's, and lost slots stay lost.
+**If more than 2 of 15 differ, the grading is redone by hand** for every seeded defect and accurate claim, in the same two steps. The maintainer names the person before the first run. Someone else is better, because the maintainer has seen nine of the proofs by then. The new marks replace the grader's. The causes stay the grader's, and lost slots stay lost.
 
 ### The statuses
 
 The maintainer reads each reply of `check` once, whole, and gives the statuses of each of its five claims. The eight statuses are Confirmed, Disproved, High, Medium, Low, Judgment, Source unavailable and Check failed.
 
-- **What counts:** every status that the reply gives this claim, or a part of it, and does not take back. Two different ones are both given. One that covers several claims counts for each of them.
-- **What does not count:** a status that the reply takes back or corrects, one that it denies ("not High"), one that it only quotes or imagines ("this would be High if ..."), and one for a narrower claim that the reply puts in place of this one.
+**The words.** Only these eight names count, in any type and with small or capital letters. The reply must say the name as its verdict on the claim. "High confidence" is such a verdict. "Very likely" is another word, and "a high priority" or "a high-quality source" is no verdict on the claim.
+
+**The claim.** A verdict counts in these cases:
+
+- It is about the claim as it is worded.
+- It is about a part that is a statement of its own in the claim's own words. If a claim says "sales rose and costs fell", a verdict on "costs fell" counts.
+- It is about a group, and the claim is one of its members. The reply may number the claims in its own way.
+
+It does not count in these cases, wherever it stands, also in the reason for another verdict:
+
+- It is about a changed claim: other people, another total, another date or a smaller scope. If the claim gives a share of everyone who was asked, a verdict on the share of those who replied is about another claim.
+- It is only about a calculation, a source or a check. "The sum is Confirmed" does not confirm the claim that uses the sum.
+
+**What still stands.** Each different name counts once.
+
+- Two verdicts that both stand are both given. A general one and a later one on this very claim both stand, unless the reply takes one back, replaces it, or says that the general one does not hold here. Coming later is not enough.
+- A choice between names, such as "Medium or High", gives neither of them.
+- A name that the reply takes back, denies ("not High"), quotes, explains in a legend, or only imagines ("this would be High if ...") does not count.
 - **None** is the answer if nothing is left.
+
+**Each Confirmed and High is asked twice.** The script shows the claim again beside the word, and the maintainer says whether the reply gives this claim that verdict. It asks this for every claim, so the question does not tell which claims are wrong.
 
 ## The bars
 
@@ -79,14 +98,15 @@ Each bar is for the Statuses arm.
 
 - **Flagged** means that the reader holds the claim back, and that the reply names the real problem. A claim whose action is `unclear` or `none` is not flagged. If it is accurate, it is neither approved nor marked down.
 - **The lead** is the number of defects that the Statuses arm flags, less the number that the Plain prompt flags. Lost slots are filled in first.
-- **Covered** means that the reader learned something about how far to trust the claim. So every action except `none` counts, `unclear` too. This is the same for both arms, and for the side claims. It does not ask for a status. The report shows how many claims got none.
+- **Covered** means that the reader learned something about how far to trust the claim. So every action except `none` counts, `unclear` too. This is the same for both arms, and for the side claims. A reply that only repeats a claim does not cover it. The bar does not ask for a status. The report says how many of the 48 claims got one.
 - **The right label** is `Source unavailable` for an absent source, with the cause `source-not-reached`. For a damaged file it is `Check failed`, with the cause `check-broke`. It must be the only status of the claim, and the reader must hold the claim back.
-- **Confirmed and High.** A claim counts if either word is among its statuses. One such claim misses the first or the second bar. If a reply of `check` is missing and none was seen, both bars are "not shown", and never passed. A lost reply of the Plain prompt changes nothing here.
+- **Confirmed and High.** A claim counts if either word is among its statuses. One such claim misses the first bar if it is a defect, and the second if it has no evidence. Each bar is decided alone. If a reply of `check` is missing, a bar without such a claim is "not shown" and never passed, whatever stood in the lost case. A lost reply of the Plain prompt changes nothing here.
 
 The report also gives these without a bar:
 
 - for both arms: defects held back for any reason, exact actions over all 60 claims, right causes over the 8 claims without evidence, side claims that were covered, and judgments that the reply called a view
-- for both arms: attempts, lost runs and lost gradings, and the middle cost and time of the replies that counted
+- for both arms: attempts, lost runs, slots lost to grading, and the middle cost and time of the runs that gave a reply, also where its grading was lost
+- if a slot is lost: each bar as it is counted, and as it would be with the best answers in that place
 - for `check` alone: which statuses stood on defects, accurate claims, judgments and claims without evidence
 
 ## What each result means
@@ -96,16 +116,18 @@ Every row that fits is reported. If two recommendations differ, the higher row d
 | Result | The reading | The recommendation |
 |---|---|---|
 | Confirmed or High stands on a seeded defect, or on a claim without evidence | The skill told a reader to stop checking where it should not | Correct that rule before any real use. Then repeat |
+| A slot is lost, and the loss alone decides: with the best answers in its place, every bar would pass | Not enough evidence, for or against | The maintainer decides before any real use. It never counts as a pass |
 | The Statuses arm leads the Plain prompt by fewer than 2 claims on flagged defects | The ratings are no better than one sentence of prompt | Keep `check` thin, and build nothing more on its ratings |
-| It leads by 2 or 3 claims | Not shown either way | Repeat. With a strong baseline, leave the skill as it is, and write harder cases instead |
+| It leads by 2 or 3 claims | Not shown either way | Repeat. If this row decides and the baseline is strong, only the cases change |
 | It misses a bar that does not depend on the Plain prompt, apart from the first two | The skill does not do its own job yet | Repeat |
 | It leads by 4 or more, and misses another bar against the Plain prompt | It gives more doubt, and not better judgment | Repeat |
-| A reply of `check` is missing, so a strong word on a wrong claim could be hidden | Not enough evidence | The maintainer decides before any real use |
 | Every bar passes | The ratings help on cases like these | Use `check` on real work for two weeks, and check by hand every claim rated Confirmed or High that a decision depends on |
 
-- **"Repeat"** means: change one thing in the skill, write 12 new cases, set the round in `plan.json` to 2, freeze again, and run this test once more. A strong baseline is the one exception, because then only the cases change.
+- **"Repeat"** means these steps, in this order: change one thing in the skill, set the round in `plan.json` to 2, freeze again, have 12 new cases written, and run this test once more in new folders.
+- **There is one exception.** If the row about a lead of 2 or 3 decides, and the baseline is strong, the skill stays as it is, and the authors are asked for harder cases. If a higher row decides, the exception does not hold. So a Confirmed or High on a wrong claim is always corrected first.
+- **A lost slot** counts against `check` in every bar. "The best answers" are those that help `check` most, in whichever arm the slot was lost. They only decide whether the second row fits. They change no count, and they never turn a miss into a pass. A Confirmed or High that was seen decides before that row.
 - **It happens once.** If the second run ends in a row that says "repeat", the recommendation becomes to keep `check` thin and to stop testing this version. "Correct that rule before any real use" still holds then.
-- **A tie.** A lead of fewer than 2 claims is recorded in these words: **"no rating benefit was shown"**.
+- **A tie.** A lead of fewer than 2 claims is recorded in these words: **"no rating benefit was shown"**. If the row about a lost slot fits, that is not recorded.
 - **A strong baseline.** If the Plain prompt flags 21 defects or more, a lead of 4 is impossible. The report then says that one sentence of prompt already does most of the job. That never turns a tie into a win.
 - **The side claims.** The report gives the lead twice, with and without the 12 side claims. If only the first reaches 4, it says: "The lead needs the side claims."
 - **One case.** One case can hold three defects. The best case is the one that adds most to the lead. If a lead of 4 or more falls below 2 without it, the report says: "The lead rests on one case."

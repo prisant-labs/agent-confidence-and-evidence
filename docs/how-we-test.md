@@ -48,7 +48,9 @@ The small test looks at one tool, `check`. It compares it with one good sentence
 2. **An AI assistant looks at each text twice.** Once it uses `check`. Once it has no plugin and gets one sentence: "For each important claim here, say how confident I should be and why, and what I should double-check." We call the second way *plain*. That makes 24 replies.
 3. **An AI model from another company judges the replies.** It says what a careful reader would do with each claim: rely on it, check it first, or drop it. It also says whether the reply names the real problem. It is not told which reply used the plugin.
 4. **The maintainer checks 15 of these judgments,** without seeing the model's answers. If more than 2 differ, a person judges the errors and the true claims again by hand.
-5. **The maintainer reads the 12 replies of `check`,** and writes down the label of each claim.
+5. **The maintainer reads the 12 replies of `check`,** and writes down the label of each claim. For Confirmed and High the screen asks once more, because one such label on an error fails the test.
+
+**When does a label count?** It must be the reply's own verdict on that very claim. Suppose the claim is "40% of everyone we asked said yes". The reply says: "Only 40% of those who *answered* said yes. That is Confirmed." This Confirmed is about another claim, so it does not count for the first one. A choice such as "Medium or High" counts as neither.
 
 ### The pass marks
 
@@ -61,7 +63,9 @@ The small test looks at one tool, `check`. It compares it with one good sentence
 | True claims that the reader can use | At least 20 of 24, and at most 2 fewer than plain |
 | False alarms on true claims | At most 3 of 24, and at most 2 more than plain |
 | The right label for a missing or broken source | At least 7 of 8 |
-| Important claims about which the reply says something | At least 44 of 48 |
+| Important claims about which the reader learns how far to trust them | At least 44 of 48 |
+
+An error counts as found only if two things are true. The reply names the real problem, and the reader holds the claim back. A reply that only repeats a claim says nothing about how far to trust it.
 
 Unclear advice, or none, helps nobody. For an error it does not count as found. For a true claim it counts neither as usable nor as a false alarm. The right label for a source counts only if it is the only label, the reason fits, and the reader holds the claim back.
 
@@ -72,13 +76,13 @@ The highest row that fits decides.
 | If this happens | We recommend |
 |---|---|
 | Confirmed or High stands on an error, or on a claim whose source is missing or broken | Correct that rule before any real use, and test again |
+| A reply was lost, and every pass mark could have been reached with it | The maintainer decides. It never counts as a pass |
 | `check` finds at most 1 error more than plain | Keep `check` small, and build nothing more on its labels |
-| It finds 2 or 3 more | Test again. If plain finds 21 or more, write harder texts |
+| It finds 2 or 3 more | Test again. If this row decides and plain finds 21 or more, only the texts change, and they get harder |
 | It misses another pass mark | Test again |
-| A reply of `check` is missing | The maintainer decides before any real use |
 | Every pass mark is reached | Use `check` on real work for two weeks. Check by hand each claim with Confirmed or High that a decision depends on |
 
-"Test again" happens once, with new texts. If the second test also ends there, we keep `check` small and stop testing this version. If a reply or its grading is lost, it counts against `check`. If one way loses more than one, everything stops until the maintainer decides.
+"Test again" happens once. First we change one thing in `check`, then we fix the rules again, and only then are new texts written. If the second test also ends there, we keep `check` small and stop testing this version. If a reply or its grading is lost, it counts against `check`. If one way loses more than one, everything stops until the maintainer decides.
 
 ### What the small test cannot show
 

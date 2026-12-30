@@ -318,32 +318,42 @@ def counts(keys):
     return lines
 
 
-def write_hashes(cases, keys, target):
-    """Write the two lists. The hashes of the keys go into the keys folder and nowhere else."""
-    target = Path(target).resolve()
+def write_hashes(cases, keys, target, reviewed=None):
+    """Write the two lists. The hashes of the keys go into the keys folder and nowhere else.
+
+    The list of the keys also names the list of the cases, so the handover can refuse the keys of another set.
+    `reviewed` is the hash of the freeze file under which the cases were reviewed, if the caller knows it.
+    """
+    target = rules.named(target, "the list of hashes")
     if target.is_relative_to(cases) or target.is_relative_to(keys):
         raise Refused("the list for the cases must stand outside the cases folder and the keys folder")
-    lists = {target: slots.hash_list(cases),
-             keys / slots.HASH_LIST: {f"{name}.json": sha256((keys / f"{name}.json").read_bytes()) for name in CASES + PACKETS}}
-    for path, hashes in lists.items():
-        if path.exists() and rules.read_json(path).get("sha256") != hashes:
+    listed = slots.hash_list(cases)
+    of_keys = {f"{name}.json": sha256((keys / f"{name}.json").read_bytes()) for name in CASES + PACKETS}
+    lists = {target: {"format": "hashes-1", "sha256": listed},
+             keys / slots.HASH_LIST: {"format": "hashes-1", "sha256": of_keys, "cases_sha256": rules.cases_digest(listed),
+                                      **({"reviewed_sha256": reviewed} if reviewed else {})}}
+    for path, content in lists.items():
+        if path.exists() and rules.read_json(path) != content:
             raise Refused("a list of hashes exists and differs. No case and no key may change after the first run. "
                           "Before the first run, delete both lists by hand and give the command again")
-    for path, hashes in lists.items():
-        rules.write_json(path, {"format": "hashes-1", "sha256": hashes})
+    for path, content in lists.items():
+        rules.write_json(path, content)
 
 
-def run(argv):
+def run(argv, reviewed=None):
+    """`reviewed` is asked right before the lists are written. It refuses, or it returns the hash of the freeze file of the reviews."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("cases", help="the folder that holds one folder for each case")
     parser.add_argument("keys", help="the keys folder, outside the repository")
     parser.add_argument("--author", choices=AUTHORS, help="check only the share of this author")
     parser.add_argument("--write-hashes", metavar="FILE", help="write the list for the cases here, if there is no fault")
     args = parser.parse_args(argv)
-    cases, keys = Path(args.cases).resolve(), rules.private_folder(args.keys)
+    cases, keys, wanted = rules.named(args.cases, "the cases folder"), rules.private_folder(args.keys), args.write_hashes is not None
+    if wanted:
+        rules.named(args.write_hashes, "the list of hashes")
     if not cases.is_dir():
         raise Refused("the cases folder is missing")
-    if args.author and args.write_hashes:
+    if args.author and wanted:
         raise Refused("the hashes need the cases of both authors")
     faults, sound = check_all(cases, keys, (args.author,) if args.author else AUTHORS)
     for line in counts(sound):
@@ -353,8 +363,8 @@ def run(argv):
     tell(f"{len(set(faults))} faults")
     if faults:
         return 3
-    if args.write_hashes:
-        write_hashes(cases, keys, args.write_hashes)
+    if wanted:
+        write_hashes(cases, keys, args.write_hashes, reviewed and reviewed(keys))
         tell("Both lists of hashes are written.")
     return 0
 

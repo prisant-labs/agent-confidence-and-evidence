@@ -110,8 +110,11 @@ def money_left(host, cap, records):
     return host.limit > 0
 
 
-def check_cases(host, author, cases, keys_folder, args, say=tell):
-    """Hold one conversation about a share. A broken message is sent once more, in the same conversation."""
+def check_cases(host, author, cases, keys_folder, args, say=tell, frozen=None):
+    """Hold one conversation about a share. A broken message is sent once more, in the same conversation.
+
+    `frozen` is the hash of the freeze file. A share that was begun under one freeze never goes on under another.
+    """
     folder, messages = keys_folder / "checks" / author, share(author)
     most = rules.read_json(sessions.SETTINGS)["tries"]
     folder.mkdir(parents=True, exist_ok=True)
@@ -124,8 +127,11 @@ def check_cases(host, author, cases, keys_folder, args, say=tell):
     cap_used = "Stopped (cap). The same command with a higher --cap goes on."
     with slots.only_one(folder):
         check_grades.reconcile(folder)
-        pins = {"about": host.about(), "cases": hashes, "keys": {n: sha256((keys_folder / f"{n}.json").read_bytes()) for n in keys}}
-        if (folder / "pins").exists() and rules.read_json(folder / "pins") != pins:
+        pins = {"about": host.about(), "cases": hashes, "keys": {n: sha256((keys_folder / f"{n}.json").read_bytes()) for n in keys},
+                "frozen_sha256": frozen}
+        if (folder / "pins").exists() and (kept := rules.read_json(folder / "pins")) != pins:
+            if any(kept.get(name) != pins[name] for name in ("about", "frozen_sha256")):
+                raise Refused("the check of this share began with another freeze file, or with another setup of the host")
             raise Refused("this share was checked before, or it changed during the check. The author corrects it once")
         rules.write_json(folder / "pins", pins)
         if not money_left(host, args.cap, check_grades.saved_tries(folder, run_grades.LOOK)):
@@ -176,6 +182,8 @@ def check_cases(host, author, cases, keys_folder, args, say=tell):
             earlier |= {record["message_sha256"] for record in tries}
             if section != FACTS:
                 found += findings(keys, section, name, sound["answer"])
+        # The author changes a case because of these answers, so each one needs a clean session or the maintainer's yes.
+        check_grades.check_accepted(folder)
         shutil.rmtree(rules.read_json(room), ignore_errors=True)
         rules.write_json(keys_folder / "checks" / f"corrections-{author}.json",
                          {"format": "corrections-1", "author": author, "corrections": found})
@@ -381,8 +389,8 @@ def run(argv):
             sessions.Claude(args.cap, [args.claude] if args.claude else None)
         if args.author == "b" and host.version != freeze["host_version"]:
             raise Refused(f"the host is {host.version}, not {freeze['host_version']}")
-        return check_cases(host, args.author, Path(args.cases).resolve(), keys, args)
-    host, out = run_grades.find_host(args), Path(args.out).resolve()
+        return check_cases(host, args.author, rules.named(args.cases, "the cases folder"), keys, args, frozen=freeze["sha256"])
+    host, out = run_grades.find_host(args), rules.named(args.out, "the output folder")
     if args.what == "statements":
         return check_statements(host, Path(args.cases).resolve(), keys, out, args)
     return judge_replies(host, keys, out, args)

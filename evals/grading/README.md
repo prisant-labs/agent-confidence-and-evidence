@@ -55,6 +55,7 @@ The maintainer may run every command here. An agent may run the ones that say so
 
 - **The author corrects once.** After step 2, the corrections stand in `checks/corrections-a.json` or `corrections-b.json` in the keys folder. Give the author the name of that file, and do not open it.
 - **The scripts read the runs as the batch does.** They refuse while the batch itself would stop, such as for a file that is missing or changed. They also refuse a part of the test.
+- **The keys stay with their cases.** Every set of cases has the same names. So step 3 writes a hash of the list of cases into the private list of the keys, and step 5 compares the two before it copies anything.
 - **Nothing may change after the handover.** The private table holds a hash of every handed folder and every case. Each script compares what it reads, before it sends or shows it.
 - **Lost slots stop every step.** From step 6 on, each command first counts the lost slots of all handovers: runs without an output, and outputs whose judging is lost. Above two in any arm, it refuses. The replacement of a lost check counts together with the first test, each folder once. Only step 13 also counts the test of starting, because only that command gets its folder.
 - **A statement comes with its limits.** A grader may copy "Open all day" where the document says "Open all day except Sundays". So step 7 sends each statement with every whole paragraph, table row and note in which it stands. A table row comes below its header row. The text comes from the neutral copy that the grader saw, without marks. In the list at the end of an annotated copy, the head of an entry is left out too. So is its quoted claim, if the text above holds the same words. A statement that does not stand in the copy is refused.
@@ -70,6 +71,8 @@ A grading session must not see the maintainer's own instructions. No option of C
 
 The settings in `grader.json` already keep out the skills that do not belong to the host, and the apps that are connected to the account. So a separate folder should be enough.
 
+The scripts refuse a blank value, the ordinary folder `.codex`, and the folder that `CODEX_HOME` names in the same window. They compare the paths and open nothing. The records keep a hash of the path, so work that began with one folder never goes on with another.
+
 Before the first grading, one harmless session shows what a session has in view.
 
 | Given | What happens when something is in view that is not ours |
@@ -77,7 +80,7 @@ Before the first grading, one harmless session shows what a session has in view.
 | `--codex-home` | The work stops, and the maintainer decides. The same command with `--accept-start` goes on |
 | No separate folder | The work goes on. Each record and the report say what was in view |
 
-**No later step uses such answers without the maintainer's yes,** with or without a separate folder. This holds for the gradings, the check of the statements and the judging of `investigate`. To give the yes, repeat the command that made the answers, with `--accept-start`. It asks no session again. It writes the file `accepted` beside the answers, with a hash of each record that it covers.
+**No later step uses such answers without the maintainer's yes,** with or without a separate folder. This holds for the gradings, the check of the statements and the judging of `investigate`. It holds for the check of the cases too, where the corrections are not written before that yes. To give the yes, repeat the command that made the answers, with `--accept-start`. It asks no session again. It writes the file `accepted` beside the answers, with a hash of each record that it covers.
 
 The yes covers only the answers that were there when the command began. A later answer, or a changed record, needs a new yes. If a later answer had something in view that no accepted session had, the work stops at once. If it had only the same things in view, the work goes on, and the command says at its end how many answers wait for a yes. The report counts these sessions for each kind.
 

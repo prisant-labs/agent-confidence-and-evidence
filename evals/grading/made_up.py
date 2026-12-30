@@ -278,6 +278,9 @@ class World:
         parts = run_batch.find_parts(self.cases, self.hashes)
         for slot in [*([] if only else run_batch.rounds(CONFIG, parts)), *run_batch.checks(CONFIG, parts)]:
             self.record(slot)
+        rules.write_json(self.out / "index" / "batch.pins", {
+            "frozen_sha256": self.freeze["sha256"], "hashes_sha256": sha256(self.hash_file.read_bytes()),
+            "config_sha256": sha256(rules.CONFIG.read_bytes())})
 
     def record(self, slot):
         """Write the record of a run, its events and its output. A lost slot ends in a way that is not repeated."""

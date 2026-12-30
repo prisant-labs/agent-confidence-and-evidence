@@ -135,6 +135,7 @@ def read_slots(what, cases, keys_folder, out, frozen, hash_file, partial=False):
     argv = [what, cases, out, "--frozen", frozen, "--hashes", hash_file, "--cap", 1, *["--partial"] * partial]
     argv += ["--keys", keys_folder] if what == "investigate" else []
     plan = run_batch.make_plan(run_batch.read_command([str(part) for part in argv]), claude="not used")
+    slots.compare_pins(slots.read_pins(out / "index"), plan.pins)
     return rules.read_json(rules.CONFIG), rules.finished_work(plan, out)
 
 
@@ -199,11 +200,24 @@ def replace_lost(keys_folder, out, table, first_keys, first_out):
     rules.write_json(path, {**kept, **new})
 
 
+def need_the_same_set(keys_folder, listed, freeze, by_hand):
+    """Refuse the keys of another set of cases, before any copy is made. The names alone say nothing, because every set has the same.
+
+    Only for the replacement of a lost check is the list of the keys made `by_hand`, and then it names no list of cases.
+    """
+    held, own = rules.read_json(keys_folder / slots.HASH_LIST), rules.cases_digest(listed)
+    if held.get("cases_sha256", own if by_hand else None) != own:
+        raise Refused("the keys folder belongs to another set of cases, or its list does not name one")
+    if held.get("reviewed_sha256", freeze["sha256"]) != freeze["sha256"]:
+        raise Refused("the cases were reviewed with another freeze file than the one of the runs")
+
+
 def make(what, cases, keys_folder, out, frozen, hash_file, allow_lost=None, replaces=None):
     """Make every folder of one command, and write the table. Return the counts to show."""
     freeze, listed = rules.open_freeze(frozen), slots.hash_list(cases)
     config, work = read_slots(what, cases, keys_folder, out, frozen, hash_file, partial=bool(replaces))
     keys = rules.read_keys(keys_folder, sorted({slot.case for slot in work.plan.slots}))
+    need_the_same_set(keys_folder, listed, freeze, by_hand=bool(replaces))
     lost = {arm: work.count("lost", arm) for arm in {slot.arm for slot in work.plan.slots}}
     check_grades.check_lost(lost, allow_lost)
     entries, folders = [], {}
@@ -228,7 +242,7 @@ def make(what, cases, keys_folder, out, frozen, hash_file, allow_lost=None, repl
                 "output.md": copy.encode("utf-8"),
                 name: (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")}
     root = keys_folder / FOLDERS[what]
-    table = {"format": "blind-table-1", "what": what, "frozen_sha256": freeze["sha256"],
+    table = {"format": "blind-table-1", "what": what, "frozen_sha256": freeze["sha256"], "config_sha256": sha256(rules.CONFIG.read_bytes()),
              "keys_sha256": sha256((keys_folder / slots.HASH_LIST).read_bytes()),
              "cases_sha256": listed, "handed_sha256": {name: hash_files(files) for name, files in sorted(folders.items())},
              "slots": sorted(entries, key=lambda entry: (entry["case"], entry["arm"], entry["run"]))}
@@ -263,7 +277,7 @@ def run(argv):
     args = parser.parse_args(argv)
     if args.replaces and args.what == "arms":
         raise Refused("only a check of investigate is replaced")
-    cases, keys, out = Path(args.cases).resolve(), rules.private_folder(args.keys), Path(args.out).resolve()
+    cases, keys, out = rules.named(args.cases, "the cases folder"), rules.private_folder(args.keys), rules.named(args.out, "the output folder")
     if not cases.is_dir() or not (out / "index").is_dir() or out.is_relative_to(keys):
         raise Refused("the cases folder or the output folder is missing, or the output folder lies in the keys folder")
     replaces = args.replaces and (rules.private_folder(args.replaces[0]), Path(args.replaces[1]).resolve())

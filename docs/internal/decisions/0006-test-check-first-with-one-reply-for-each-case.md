@@ -31,7 +31,8 @@ Chosen option: "One reply for each case from `check` and from the plain prompt, 
 
 - [The page of the small test](../../../evals/small/bars.md) holds the bars and readings. Record 0004 still holds.
 - A model still judges what a reader would do next, and the maintainer checks 15 of its marks.
-- The maintainer reads the status of each claim in the 12 replies of `check`. No script reads one.
+- The maintainer reads the status of each claim in the 12 replies of `check`. No script reads one. The page fixes which statuses count, and the script asks once more about each Confirmed and High.
+- If a lost slot alone explains a missed bar, the maintainer decides. It does not force a repeat, and it is never a pass. This was added on 2026-12-30, before the freeze.
 
 ### Consequences
 

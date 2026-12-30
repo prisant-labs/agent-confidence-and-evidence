@@ -180,9 +180,16 @@ def write_json(path, value):
     os.replace(fresh, path)
 
 
+def named(path, what):
+    """Take a path from a command. A blank one, such as from a variable that is not set, would mean the current folder."""
+    if not str(path).strip():
+        raise Refused(f"the path of {what} is blank")
+    return Path(path).resolve()
+
+
 def private_folder(path):
     """Take a folder that holds keys or graded text. It must stand outside the repository."""
-    path = Path(path).resolve()
+    path = named(path, "the keys folder")
     if path.is_relative_to(REPO):
         raise Refused("a folder that holds keys or graded text must stand outside the repository")
     if not path.is_dir():
@@ -219,6 +226,11 @@ def finished_work(plan, out):
     if work.count("open"):
         raise Refused(f"{work.count('open')} slots are open. Finish the batch first")
     return work
+
+
+def cases_digest(hashes):
+    """One hash for a whole list of cases. The private list of the keys holds it, so that both lists stay together."""
+    return sha256(json.dumps(hashes, sort_keys=True).encode("utf-8"))
 
 
 def read_keys(keys, names):

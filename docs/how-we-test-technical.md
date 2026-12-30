@@ -25,12 +25,14 @@ This page says how each rule is computed and enforced, and in which file. The ne
 | Runs, isolation, attempts, neutral copies, grading | The scripts of the full test. The sections below hold, but not where they speak of three rounds, of two lost slots, of other arms or of requests |
 | Gradings | 48, which is two for each reply. A lost run makes it two fewer |
 | The grader prompt | [A copy without the labels](../evals/small/grader-prompt.md) and without task C. A self-test compares it with the full one |
-| The home folder of the Codex sessions | Must be a separate one, in `grade()` and `review()` |
-| The freeze | `small.py files` prints what it must hold. `small.py` compares the freeze and the keys before it shows a text |
-| Lost slots | At most one for each arm. A lost slot is filled in against the Statuses arm, in `count()`. If only a grading is lost, the statuses of that reply are still read |
+| The home folder of the Codex sessions | Must be a separate one. `find_host()` needs the option, and `Codex` refuses a blank value, the ordinary folder and that of `CODEX_HOME`. A hash of the path is pinned |
+| The check of the cases | An answer that saw something else waits for the maintainer's yes, in `check_cases()` before the corrections and in `reviewed()` before the hashes. Both shares and the runs need the same freeze file |
+| Cases and keys | The private list of the keys holds a hash of the list of cases. `need_the_same_set()` compares them before the handover copies anything |
+| The freeze | `small.py files` prints what it must hold, and compares a whole freeze file with `--frozen`. `small.py` compares the freeze and the keys before it grades or shows a text |
+| Lost slots | At most one for each arm. A lost slot is filled in against the Statuses arm, in `count()`. If only a grading is lost, the statuses of that reply are still read. `find()` also counts everything with the best answers in the lost place. If every bar would then pass, the maintainer decides, and it is never a pass |
 | Votes | None. Every measure counts the one reply |
 | The reader's action, the named problem, the cause | From the grader, in 48 sessions |
-| The status of a claim | From the maintainer, in `statuses()`. Each answer is kept under the reply and the claim. The grader is not asked for labels |
+| The status of a claim | From the maintainer, in `statuses()`. The page fixes what counts, and the screen repeats it. `confirm_strong()` asks once more about every Confirmed and High, whatever the key says. Each answer is kept under the reply and the claim. The grader is not asked for labels |
 | The check of 15 marks | `draw_marks()` takes five defects and three accurate claims of the Statuses arm, and four and three of the Plain prompt. It draws from all 12 cases. The screen says how many differ, and the report says which |
 | Confirmed and High | One such status on a seeded defect or on a claim without evidence is a miss. If a reply is missing, the bar is "not shown" at best |
 | Bars and readings | `judge()` and `read()`. The report takes the wording from the protocol. A self-test compares the numbers and the rows |

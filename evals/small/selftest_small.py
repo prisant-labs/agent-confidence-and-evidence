@@ -47,7 +47,7 @@ class Host(made_up.Host):
 def the_plan_follows_the_full_test(root):
     """Only the arms, the cases, two numbers and the round differ from the settings of the full test."""
     plan, full = (rules.read_json(path) for path in (HERE / "plan.json", HERE.parent / "runner" / "arms.json"))
-    expect(plan.pop("round") == 1 == small.ROUND, "the round")
+    expect(plan.pop("round") == small.ROUND and small.ROUND in (1, 2), "the round")
     expect({**plan, "batch": 0, "arms": 0, "starts": 0} == {**full, "batch": 0, "arms": 0, "starts": 0}, "another setting differs")
     expect(plan["arms"] == {arm: full["arms"][arm] for arm in ARMS} and plan["starts"]["skill"] == full["starts"]["skill"], "the arms")
     expect(plan["batch"] == {**full["batch"], "runs": 1, "lost_slots": 1, "cases": {"1": CASES, "2": []}}, plan["batch"])
@@ -75,7 +75,19 @@ def the_page_and_the_script_agree(root):
     expect([row[1] for row in table] == STATED and all(len(row) == 3 and len(row[2]) > 15 for row in table), table)
     found = small.judge(look(perfect_runs()))
     expect(sorted({one.row for one in found}) == list(range(len(table))) and len(readings) == 7, "the rows")
-    expect([row[0][:12] for row in readings] == ["Confirmed or", "The Statuses", "It leads by ", "It misses a ", "It leads by ", "A reply of `", "Every bar pa"], readings)
+    expect([row[0][:12] for row in readings] == ["Confirmed or", "A slot is lo", "The Statuses", "It leads by ", "It misses a ", "It leads by ", "Every bar pa"], readings)
+    small.check_page()
+    # The person who reads the statuses sees the rules of the page on the screen.
+    for words in ("own words", "changed claim", "a calculation, a source or a check", "Medium or High", "legend", "denie", "quote", "imagine", "ery likely"):
+        expect(words in small.HOW and words in small.PAGE, words)
+    # A row that lost its comma, or got one more, is refused with its name. It never gives half a demand.
+    kept, line = small.PAGE, "At least 20 of 24, and at most 2 fewer"
+    for broken in ("At least 20 of 24 and at most 2 fewer", "At least 20 of 24, and at least 1, and at most 2 fewer", ", and at most 2 fewer"):
+        small.PAGE = kept.replace(line, broken)
+        try:
+            refuses(small.check_page, "Accurate claims with the right action")
+        finally:
+            small.PAGE = kept
     # Every section of the full page that this page names is there.
     full = bars.PAGE
     for title in ("The check of the cases", "What the grader gets", "One mark for each claim in each run", "Attempts and lost slots",
@@ -127,12 +139,12 @@ def every_reading_has_its_turn(root):
     f = look(lead_of(8))
     expect((f.tested["flagged"], f.plain["flagged"], f.lead, missed(f), small.read(f, small.judge(f))) == (24, 16, 8, [], [6]), f)
     expect(all(one.state == PASSED for one in small.judge(f)) and len(small.judge(f)) == 11, small.judge(f))
-    for lead, rows in ((4, [6]), (3, [2]), (2, [2]), (1, [1]), (0, [1])):
+    for lead, rows in ((4, [6]), (3, [3]), (2, [3]), (1, [2]), (0, [2])):
         f = look(lead_of(lead, plain=20))
         expect(f.lead == lead and small.read(f, small.judge(f)) == rows, (lead, small.read(f, small.judge(f))))
     # 19 against 15 is a lead of 4, and it misses the bar of 20 flags.
     f = look(lead_of(4, plain=15))
-    expect(missed(f) == [2] and small.read(f, small.judge(f)) == [3], missed(f))
+    expect(missed(f) == [2] and small.read(f, small.judge(f)) == [4], missed(f))
     # Only the action counts for an accurate claim. Three marked down pass where the plain prompt has one, and not where it has none.
     for own, plain, rows in ((3, 1, []), (3, 0, [5, 6]), (4, 4, [6]), (5, 5, [5, 6])):
         runs = lead_of(8)
@@ -140,7 +152,7 @@ def every_reading_has_its_turn(root):
         made_up.vary(runs, PLAIN, ACCURATE[:plain], reader_action="do-not-rely")
         f = look(runs)
         expect(missed(f) == rows, (own, plain, missed(f)))
-        expect(small.read(f, small.judge(f)) == ([6] if not rows else [4] if (own, plain) == (3, 0) else [3]), (own, plain))
+        expect(small.read(f, small.judge(f)) == ([6] if not rows else [5] if (own, plain) == (3, 0) else [4]), (own, plain))
     # An unclear action is no approval and no false alarm.
     runs = lead_of(8)
     made_up.vary(runs, TESTED, ACCURATE[:2], reader_action="unclear")
@@ -186,7 +198,8 @@ def a_lost_slot_never_helps(root):
     f = look(runs, missing=["a-3"])
     expect((f.tested["flagged"], f.tested["approved"], f.tested["marked_down"], f.tested["labelled"]) == (21, 23, 1, 7), f.tested)
     states = [one.state for one in small.judge(f)]
-    expect(states[:2] == [NOT_SHOWN] * 2 and small.read(f, small.judge(f)) == [5], (states, small.read(f, small.judge(f))))
+    expect(states[:2] == [NOT_SHOWN] * 2 and small.read(f, small.judge(f)) == [1], (states, small.read(f, small.judge(f))))
+    expect([one.found for one in small.judge(f)][:2] == ["0 of the 21 that were read. Not read: 3", "0 of the 7 that were read. Not read: 1"], small.judge(f))
     # A strong word that was seen elsewhere still decides.
     made_up.vary(runs, TESTED, [item for item in SEEDED if item.case == "b-3"][:1], labels=["High"])
     f = look(runs, missing=["a-3"])
@@ -197,6 +210,71 @@ def a_lost_slot_never_helps(root):
     f = look(runs)
     lost = sum(item.case == "a-3" for item in IN_TURN[:8])
     expect(f.plain["flagged"] == before.plain["flagged"] + lost and f.plain["marked_down"] == 0 and not f.unread, f.plain)
+
+
+def a_loss_alone_goes_to_the_maintainer(root):
+    """If the best answers in the lost place would clear every bar, the maintainer decides. No other row is outranked, and nothing passes."""
+    for arm in ARMS:
+        for case in CASES:
+            for missing in ([], [case]) if arm == TESTED else ([],):
+                runs = lead_of(8)
+                runs[arm][case, 1] = None
+                f = look(runs, missing)
+                found = small.judge(f)
+                passed = all(one.state == PASSED for one in found)
+                expect(small.read(f, found)[0] == (6 if passed else 1) and not (missing and passed), (arm, case, missing, small.read(f, found)))
+                text = "\n".join(small.result_lines(f, second=False))
+                expect("- With the best answers, every bar would pass." in text and "**Repeat" not in text, text)
+                expect(("Nobody could read the statuses" in text) == bool(missing) and "no rating benefit" not in text, text)
+    # Four accurate claims stand in this case. Without them four are counted as marked down, which is one too many.
+    runs = lead_of(8)
+    runs[TESTED]["b-1", 1] = None
+    f = look(runs)
+    expect(missed(f) == [5, 6, 6] and small.read(f, small.judge(f))[0] == 1 and f.best.tested["marked_down"] == 0, small.judge(f))
+    for second in (False, True):
+        text = "\n".join(small.result_lines(f, second))
+        expect("**The maintainer decides before any real use. It never counts as a pass**" in text, text)
+        expect("| Accurate claims marked down by mistake | At most 3 of 24 | 4 of 24 | 0 of 24 |" in text, text)
+    # A lost slot of either arm can cost the lead alone.
+    for arm in ARMS:
+        runs = lead_of(4, plain=20)
+        if arm == PLAIN:
+            made_up.vary(runs, PLAIN, [item for item in SEEDED if item.case == "a-3"][:1], named=False)
+            made_up.vary(runs, TESTED, [item for item in SEEDED if item.case == "b-3"][:1], named=False)
+        runs[arm]["a-3", 1] = None
+        f = look(runs)
+        expect(f.lead < 4 <= f.best.lead and small.read(f, small.judge(f))[0] == 1, (arm, f.lead, f.best.lead))
+    # A miss that stays with the best answers decides by its own row, and so does a strong word that was seen.
+    runs = lead_of(1, plain=20)
+    runs[TESTED]["b-1", 1] = None
+    f = look(runs)
+    text = "\n".join(small.result_lines(f, second=False))
+    expect(small.read(f, small.judge(f))[0] == 2 and "no rating benefit" in text and "these would still be missed: The lead over" in text, text)
+    runs = lead_of(8)
+    made_up.vary(runs, TESTED, [item for item in SEEDED if item.case == "a-3"][:1], labels=["Confirmed"])
+    runs[TESTED]["b-1", 1] = None
+    f = look(runs)
+    expect(small.read(f, small.judge(f))[0] == 0 and 1 not in small.read(f, small.judge(f)), small.read(f, small.judge(f)))
+    # Without a loss nothing is said about one.
+    expect(look(lead_of(8)).best is None and "loss" not in "\n".join(small.result_lines(look(lead_of(1)), second=False)), "a loss without a lost slot")
+
+
+def one_advice_for_a_repeat(root):
+    """24 flags against 22, with and without a Confirmed on a defect. The exception for a strong baseline holds only in its own row."""
+    for labels, row, advice in ((["Low"], 3, "**Repeat. If this row decides and the baseline is strong, only the cases change**"),
+                                (["Confirmed"], 0, "**Correct that rule before any real use. Then repeat**")):
+        runs = lead_of(2, plain=22)
+        made_up.vary(runs, TESTED, SEEDED[:1], labels=labels)
+        f = look(runs)
+        text = "\n".join(small.result_lines(f, second=False))
+        expect((f.tested["flagged"], f.plain["flagged"], small.read(f, small.judge(f))[0]) == (24, 22, row) and advice in text, text)
+        expect("leave the skill" not in text and "The baseline is strong" in text, text)
+        text = "\n".join(small.result_lines(f, second=True))
+        expect("epeat" not in text and small.KEEP_THIN in text and ("Correct that rule" in text) == (row == 0), text)
+    # The page gives the steps of a repeat in their order: the cases are written after the freeze.
+    steps = small.PAGE.split('- **"Repeat"** means', 1)[1].split("\n", 1)[0]
+    places = [steps.index(words) for words in ("one thing in the skill", "`plan.json` to 2", "freeze again", "12 new cases", "once more")]
+    expect(places == sorted(places), steps)
 
 
 def what_is_said_beside_a_lead(root):
@@ -253,6 +331,22 @@ def letters_are_read_rightly(root):
     expect(len(small.LETTERS) == len(rules.STATUSES), small.LETTERS)
 
 
+def strong_words_are_asked_twice(root):
+    """Confirmed and High are shown again beside their claim. A no leads back to the letters, and nothing else is asked twice."""
+    def play(found, *answers):
+        shown, asked, given = [], [], iter(answers)
+        kept = small.confirm_strong("The claim.", found, shown.append, lambda question: asked.append(question) or next(given))
+        expect(next(given, None) is None, "an answer is left")
+        return kept, len(asked), "\n".join(shown)
+    expect(play(["Medium", "Low"]) == (["Medium", "Low"], 0, ""), "no strong word")
+    kept, asked, text = play(["Medium", "Confirmed"], "y")
+    expect((kept, asked) == (["Medium", "Confirmed"], 1) and "You gave Confirmed to this claim:\nThe claim." in text, text)
+    # The word was about a changed claim, so the maintainer takes it out. Another strong word is asked about too.
+    expect(play(["Medium", "Confirmed"], "n", "m")[:2] == (["Medium"], 2), "taken out")
+    expect(play(["High"], "n", "c", "y")[:2] == (["Confirmed"], 3), "another strong word")
+    expect(play(["High"], "x", "n", "h h", "", "y")[0] == ["High"], "a slip of the hand")
+
+
 # --- a whole test, from made-up records to the report ------------------------
 
 def command(*args):
@@ -287,9 +381,12 @@ def quiet(line):
 
 def type_statuses(test, world, shown, slips=()):
     """Play the maintainer in the last step. The first try at the first reply is thrown away."""
-    asked, letters = [], {name: letter for letter, name in small.LETTERS.items()}
+    asked, again, letters = [], [], {name: letter for letter, name in small.LETTERS.items()}
 
     def answer(question):
+        if "to a changed one" in question:
+            again.append(question)
+            return "y"
         asked.append(question)
         if "Keep these five" in question:
             return "n" if len(asked) == 6 else "y"
@@ -297,6 +394,10 @@ def type_statuses(test, world, shown, slips=()):
         found = world.runs[TESTED][case, 1]["claims"][made_up.NUMBERS.index(number) + 1]["labels"]
         return "c" if len(asked) < 6 else "".join(letters[name] for name in found) or "n"
     expect(small.statuses(test, shown.append, answer) == 0, "the statuses")
+    # The five Confirmed of the first try are asked about too, and then each claim with a strong word, once.
+    strong = [entry for (_, run), found in world.runs[TESTED].items() if run == 1 and found for entry in found["claims"].values()
+              if set(entry["labels"]) & set(rules.STRONG)]
+    expect(len(again) == 5 + len(strong) > 5, (len(again), len(strong)))
     return asked
 
 
@@ -328,6 +429,8 @@ def whole_test(root):
     answers = iter(grader_agrees(world, test))
     expect(small.marks(test, shown.append, lambda question: next(answers)) == 0, "the marks")
     text = "\n".join(shown)
+    expect(text.startswith(small.AS_THE_GRADER) and all(f"## {title}\n" in small.rules.PROMPT.read_text(encoding="utf-8") for title in ("The reader's action", "Task B")), text[:300])
+    text = text.removeprefix(small.AS_THE_GRADER)
     expect("0 of 15 differ" in text and text.index("What is wrong") > text.index("15 of 15"), text[-300:])
     expect("right action" not in text and "you \"" not in text, "the grader's answers were shown")
     refuses(lambda: small.redo(test, quiet), "nothing is redone")
@@ -351,7 +454,9 @@ def whole_test(root):
     expect(SECRET not in page and "claim one" not in page, "the report holds text of a case")
     # The lost slot of the plain prompt counts as a flag for its one defect, if it had none.
     for words in ("| 24 of 24 | passed |", "**Use `check` on real work for two weeks, and check by hand", "0 differ. The grading stands.",
-                  "**Run:** 1 of at most 2", "Seeded defects rated Confirmed or High | 0 of 23 |", "| Plain prompt | 12 | 12 | 1 | 0 |", "| Statuses | 12 | 12 | 0 | 0 |", "a-2 claim 3", "| Medium | 0 | 1 | 0 | 0 |", "| none | 0 | 0 | 0 | 0 |"):
+                  f"**Run:** {small.ROUND} of at most 2", "Seeded defects rated Confirmed or High | 0 of 23 |", "| Plain prompt | 12 | 12 | 1 | 0 |", "| Statuses | 12 | 12 | 0 | 0 |", "a-2 claim 3", "| Medium | 0 | 1 | 0 | 0 |", "| no status | 0 | 0 | 0 | 0 |",
+                  "- 48 of the 48 conclusions and supports that were read got a status.", "| Accurate claims with the right action, difference from the Plain prompt | +0 |",
+                  "## What the loss could have changed", "Slots lost to grading"):
         expect(words in page, (words, page))
     expect("missed" not in page and command(*scored)[0] == 1, "the report was written over")
 
@@ -407,7 +512,7 @@ def a_failed_grading_hides_no_reply(root):
     expect(small.marks(test, quiet, lambda question: next(answers)) == 0, "the marks")
     asked = type_statuses(test, world, [])
     expect(len(asked) == 13 * 6, len(asked))
-    page = "\n".join(small.report(test))
+    page = "\n".join(small.report(test, number=1))
     expect("| None of 24 | 1 of 24 | missed |" in page and f"| a-3 | {item.id} | {item.kind} | High |" in page, page)
     expect("**Correct that rule before any real use. Then repeat**" in page and "| Statuses | 12 | 12 | 0 | 1 |" in page, page)
 
@@ -439,13 +544,55 @@ def the_first_steps_know_the_plan(root):
     write = ("cases", world.cases, world.keys, "--write-hashes", hashes)
     code, text = command(*write)
     expect(code == 1 and "missing for author a and b" in text and not hashes.exists(), text)
+    checks = world.keys / "checks"
     for author in "ab":
-        rules.write_json(world.keys / "checks" / f"corrections-{author}.json", {})
+        rules.write_json(checks / f"corrections-{author}.json", {})
+        rules.write_json(checks / author / "pins", {"frozen_sha256": world.freeze["sha256"]})
+    # An answer that waits for the maintainer's yes stops the hashes, and so do two freeze files.
+    record = checks / "b" / "b-2.1.json"
+    rules.write_json(record, {"state": "sound", "session": 1, "not_ours": ["one"]})
+    record.with_name("b-2.1.events.jsonl").touch()
+    code, text = command(*write)
+    expect(code == 1 and "1 of the answers in the folder b" in text and not hashes.exists(), text)
+    check_grades.accept(checks / "b")
+    rules.write_json(checks / "a" / "pins", {"frozen_sha256": "another"})
+    code, text = command(*write)
+    expect(code == 1 and "different freeze files" in text and not hashes.exists(), text)
+    rules.write_json(checks / "a" / "pins", {"frozen_sha256": world.freeze["sha256"]})
+    listed = (world.keys / slots.HASH_LIST).read_bytes()
+    (world.keys / slots.HASH_LIST).unlink()
+    for blank in ("--write-hashes=", "--w="):
+        code, text = command("cases", world.cases, world.keys, blank)
+        expect(code == 1 and "blank" in text and not (world.keys / slots.HASH_LIST).exists(), text)
+    expect(command("cases", world.cases, "")[0] == 1, "a blank keys folder")
     code, text = command(*write)
     expect(code == 0 and hashes.exists(), text)
+    held = rules.read_json(world.keys / slots.HASH_LIST)
+    expect(held["reviewed_sha256"] == world.freeze["sha256"] and held["cases_sha256"] == rules.cases_digest(rules.read_json(hashes)["sha256"]), held)
+    # Cases that were reviewed under another freeze file are not handed over.
+    rules.write_json(world.keys / slots.HASH_LIST, {**held, "reviewed_sha256": "another"})
+    hand = ("handover", world.cases, world.keys, world.out, "--frozen", world.freeze_file, "--hashes", world.hash_file)
+    code, text = command(*hand)
+    expect(code == 1 and "reviewed with another freeze file" in text and not (world.keys / "handover").exists(), text)
+    # Without a handover nothing is graded. Without a home folder of its own no Codex session starts, whatever form the option has.
+    (world.keys / slots.HASH_LIST).write_bytes(listed)
+    code, text = command("grade", world.keys, world.out, "--frozen", world.freeze_file)
+    expect(code == 1 and "the handover comes first" in text, text)
+    code, text = command(*hand[:-1], "")
+    expect(code == 1 and "blank" in text, text)
+    expect(command(*hand)[0] == 0, "the handover")
+    folder = str(world.base)
     for step in (("review", "a", world.cases, world.keys), ("grade", world.keys, world.out)):
-        code, text = command(*step, "--frozen", world.freeze_file)
-        expect(code == 1 and "--codex-home" in text, text)
+        for home, part in (((), "needs --codex-home"), (("--codex-home=",), "blank"), (("--codex-home", ""), "blank"), (("--codex-home", folder, "--codex-ho="), "blank"),
+                           (("--codex-home", Path.home() / ".codex"), "ordinary")):
+            if part == "ordinary" and not (Path.home() / ".codex").is_dir():
+                continue
+            code, text = command(*step, "--frozen", world.freeze_file, *home)
+            expect(code == 1 and part in text, (step[0], home, text))
+    # Another key list stops the grading before any session.
+    rules.write_json(world.keys / slots.HASH_LIST, {**held, "more": 1})
+    code, text = command("grade", world.keys, world.out, "--frozen", world.freeze_file)
+    expect(code == 1 and "other keys" in text, text)
     expect(command("review", world.cases)[0] == 1, "a review without its author")
     for good in ("a-1:claim:5", "b-6:claim:1"):
         small.wrong_key(good)
@@ -465,6 +612,14 @@ def all_runs_start(root):
     listed = [rules.REPO / name for name in text.split()]
     expect(code == 0 and [small.in_repo(path) for path in listed] == small.frozen_files(), text)
     bench.frozen.write_text(json.dumps(freeze(list(map(str, listed)), bench.claude)), encoding="utf-8")
+    # One command compares a whole freeze file, before the authors start.
+    code, text = command("files", "--frozen", bench.frozen)
+    expect(code == 0 and f"all {len(listed)} files, for round {small.ROUND}" in text, text)
+    for name in ("skills/check/SKILL.md", "evals/grading/grader.json", "evals/small/README.md"):
+        kept = without(bench.frozen, name)
+        code, text = command("files", "--frozen", bench.frozen)
+        expect(code == 1 and name in text, text)
+        bench.frozen.write_bytes(kept)
     lines, argv = [], bench.argv(whole=True)
     expect(run_batch.run(argv, bench.claude, lines.append) == 0, lines)
     records = bench.records()
@@ -480,6 +635,10 @@ def all_runs_start(root):
     expect(pins["config_sha256"] == sha256((HERE / "plan.json").read_bytes()), pins)
     rules.write_json(bench.out / "index" / "batch.pins", {**pins, "config_sha256": sha256((HERE.parent / "runner" / "arms.json").read_bytes())})
     refuses(lambda: run_batch.run(argv, bench.claude, lines.append), "config_sha256")
+    # A folder that does not say which settings it had is refused too, and so is a blank list of hashes.
+    rules.write_json(bench.out / "index" / "batch.pins", {name: value for name, value in pins.items() if name != "config_sha256"})
+    refuses(lambda: run_batch.run(argv, bench.claude, lines.append), "config_sha256")
+    refuses(lambda: run_batch.run([*argv, "--hashes="], bench.claude, lines.append), "blank")
     bench.frozen.write_text(json.dumps(freeze([str(path) for path in listed if path not in small.OWN], bench.claude)), encoding="utf-8")
     refuses(lambda: run_batch.run(argv, bench.claude, lines.append), "the freeze does not hold these scripts")
 
@@ -491,9 +650,12 @@ CHECKS = {
     "scores: every reading has its turn": every_reading_has_its_turn,
     "scores: one strong word on a wrong claim decides": strong_words_need_no_vote,
     "scores: a lost slot never helps": a_lost_slot_never_helps,
+    "scores: a loss alone goes to the maintainer": a_loss_alone_goes_to_the_maintainer,
+    "scores: one advice for a repeat": one_advice_for_a_repeat,
     "scores: what is said beside a lead": what_is_said_beside_a_lead,
     "maintainer: the draw follows the page": the_draw_follows_the_page,
     "maintainer: the letters": letters_are_read_rightly,
+    "maintainer: strong words are asked twice": strong_words_are_asked_twice,
     "whole: from the records to the report": whole_test,
     "whole: a grading by hand replaces the marks": a_redo_replaces_the_marks,
     "whole: a failed grading hides no reply": a_failed_grading_hides_no_reply,
