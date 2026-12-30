@@ -137,7 +137,7 @@ Every row that fits is reported. If two recommendations differ, the higher row d
 | It misses a bar that does not depend on the Plain prompt, apart from the first two | The skill does not do its own job yet | Repeat |
 | It leads by 4 or more, and misses another bar against the Plain prompt | It gives more doubt, and not better judgment | Repeat |
 | Every bar passes, and the reader relies on at least 2 more wrong or unproven claims than with the Plain prompt | It names more problems, and it also lets more wrong claims through | Pause. The maintainer reads those claims first, and then decides about real use |
-| Every bar passes, and the row above does not fit | The ratings help on cases like these | Use `check` on real work for two weeks, and check by hand every claim rated Confirmed or High that a decision depends on |
+| Every bar passes, and the row above does not fit | `check` helps on cases like these | Use `check` on real work for two weeks, and check by hand every claim rated Confirmed or High that a decision depends on |
 
 - **"Repeat"** means these steps, in this order: change one thing in the skill, set the round in `plan.json` to 2, freeze again, have 12 new cases written, and run this test once more in new folders.
 - **There is one exception.** If the row about a lead of 2 or 3 decides, and the baseline is strong, the skill stays as it is, and the authors are asked for harder cases. If a higher row decides, the exception does not hold. So a Confirmed or High on a wrong claim is always corrected first.
