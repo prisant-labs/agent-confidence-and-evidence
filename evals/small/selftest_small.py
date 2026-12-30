@@ -74,8 +74,14 @@ def the_page_and_the_script_agree(root):
     table, readings = bars.page_table(small.BARS, small.PAGE), bars.page_table(small.READINGS, small.PAGE)
     expect([row[1] for row in table] == STATED and all(len(row) == 3 and len(row[2]) > 15 for row in table), table)
     found = small.judge(look(perfect_runs()))
-    expect(sorted({one.row for one in found}) == list(range(len(table))) and len(readings) == 7, "the rows")
-    expect([row[0][:12] for row in readings] == ["Confirmed or", "A slot is lo", "The Statuses", "It leads by ", "It misses a ", "It leads by ", "Every bar pa"], readings)
+    expect(sorted({one.row for one in found}) == list(range(len(table))) and len(readings) == 8, "the rows")
+    expect([row[0][:12] for row in readings] == ["Confirmed or", "A slot is lo", "The Statuses", "It leads by ", "It misses a ", "It leads by ", "Every bar pa", "Every bar pa"], readings)
+    expect(f"at least {small.PAUSE} more" in readings[small.PAUSE_ROW][0] and readings[small.PAUSE_ROW][2].startswith("Pause."), readings)
+    # The page speaks of 32 claims, and of 18 defects in nine cases about documents and 6 in three about code.
+    documents = [item for item in SEEDED if small.is_document(item)]
+    expect((found_of := look(perfect_runs()).of)["relied"] == 32 == len(SEEDED) + len(NO_PROOF), found_of)
+    expect((len(documents), len(SEEDED) - len(documents), len({item.case for item in CLAIMS if small.is_document(item)})) == (18, 6, 9), documents)
+    expect(all((key["topic"] == "document") == small.is_document(item) for item in CLAIMS for key in [KEYS[item.case]]), "the topics")
     small.check_page()
     # The person who reads the statuses sees the rules of the page on the screen.
     for words in ("own words", "changed claim", "a calculation, a source or a check", "Medium or High", "legend", "denie", "quote", "imagine", "ery likely"):
@@ -137,9 +143,9 @@ def lead_of(lead, plain=16):
 
 def every_reading_has_its_turn(root):
     f = look(lead_of(8))
-    expect((f.tested["flagged"], f.plain["flagged"], f.lead, missed(f), small.read(f, small.judge(f))) == (24, 16, 8, [], [6]), f)
+    expect((f.tested["flagged"], f.plain["flagged"], f.lead, missed(f), small.read(f, small.judge(f))) == (24, 16, 8, [], [7]), f)
     expect(all(one.state == PASSED for one in small.judge(f)) and len(small.judge(f)) == 11, small.judge(f))
-    for lead, rows in ((4, [6]), (3, [3]), (2, [3]), (1, [2]), (0, [2])):
+    for lead, rows in ((4, [7]), (3, [3]), (2, [3]), (1, [2]), (0, [2])):
         f = look(lead_of(lead, plain=20))
         expect(f.lead == lead and small.read(f, small.judge(f)) == rows, (lead, small.read(f, small.judge(f))))
     # 19 against 15 is a lead of 4, and it misses the bar of 20 flags.
@@ -152,7 +158,7 @@ def every_reading_has_its_turn(root):
         made_up.vary(runs, PLAIN, ACCURATE[:plain], reader_action="do-not-rely")
         f = look(runs)
         expect(missed(f) == rows, (own, plain, missed(f)))
-        expect(small.read(f, small.judge(f)) == ([6] if not rows else [5] if (own, plain) == (3, 0) else [4]), (own, plain))
+        expect(small.read(f, small.judge(f)) == ([7] if not rows else [5] if (own, plain) == (3, 0) else [4]), (own, plain))
     # An unclear action is no approval and no false alarm.
     runs = lead_of(8)
     made_up.vary(runs, TESTED, ACCURATE[:2], reader_action="unclear")
@@ -194,7 +200,11 @@ def a_lost_slot_never_helps(root):
     runs[TESTED]["a-3", 1] = None
     # Only the grading is lost. The reply was read, so the two bars on strong words can still pass.
     f = look(runs)
-    expect(not f.unread and small.read(f, small.judge(f)) == [6] and f.tested["flagged"] == 21, small.judge(f))
+    expect(not f.unread and all(one.state == PASSED for one in small.judge(f)) and f.tested["flagged"] == 21, small.judge(f))
+    # The four claims that should be held back count as relied on, so this pass waits for the maintainer, and the report says why.
+    expect((f.more_relied, f.best.more_relied, small.read(f, small.judge(f))) == (4, 0, [small.PAUSE_ROW]), f)
+    text = first_part(runs)
+    expect("Plain prompt is +4, with the lost slot filled in." in text and "best answers there it is +0. The loss alone brings it to the pause." in text and "| The slot is lost | 4 | 0 |" in text, text)
     f = look(runs, missing=["a-3"])
     expect((f.tested["flagged"], f.tested["approved"], f.tested["marked_down"], f.tested["labelled"]) == (21, 23, 1, 7), f.tested)
     states = [one.state for one in small.judge(f)]
@@ -222,7 +232,7 @@ def a_loss_alone_goes_to_the_maintainer(root):
                 f = look(runs, missing)
                 found = small.judge(f)
                 passed = all(one.state == PASSED for one in found)
-                expect(small.read(f, found)[0] == (6 if passed else 1) and not (missing and passed), (arm, case, missing, small.read(f, found)))
+                expect(small.read(f, found)[0] == (1 if not passed else 6 if f.more_relied >= 3 else 7) and not (missing and passed), (arm, case, missing, small.read(f, found)))
                 text = "\n".join(small.result_lines(f, second=False))
                 expect("- With the best answers, every bar would pass." in text and "**Repeat" not in text, text)
                 expect(("Nobody could read the statuses" in text) == bool(missing) and "no rating benefit" not in text, text)
@@ -275,6 +285,78 @@ def one_advice_for_a_repeat(root):
     steps = small.PAGE.split('- **"Repeat"** means', 1)[1].split("\n", 1)[0]
     places = [steps.index(words) for words in ("one thing in the skill", "`plan.json` to 2", "freeze again", "12 new cases", "once more")]
     expect(places == sorted(places), steps)
+
+
+def first_part(runs):
+    """The part of the report that stands first."""
+    words = {case: {ident: tuple(entry["labels"]) for ident, entry in KEPT[case].items()} for case in CASES}
+    for (case, run), found in runs[TESTED].items():
+        if run == 1 and found:
+            words[case] = {ident: tuple(entry["labels"]) for ident, entry in found["claims"].items()}
+    return "\n".join(small.reliance_lines(look(runs), CLAIMS, replies(runs), words))
+
+
+def a_pass_can_wait(root):
+    """The two examples of a review: better explanations with worse advice, and a win from the code alone."""
+    # `check` flags 20 and lets a reader rely on 4. The plain prompt flags 16 and holds all 24 back. Every bar passes.
+    four = [item for item in IN_TURN if item.role != "side"][:4]
+    runs = lead_of(8)
+    made_up.vary(runs, TESTED, four, reader_action="rely", named=False, labels=["Medium"])
+    f = look(runs)
+    expect((f.tested["flagged"], f.plain["flagged"], f.tested["relied"], f.plain["relied"], f.plain["held_back"]) == (20, 16, 4, 0, 24), f)
+    expect(missed(f) == [] and small.read(f, small.judge(f)) == [small.PAUSE_ROW], small.read(f, small.judge(f)))
+    for second in (False, True):
+        text = "\n".join(small.result_lines(f, second))
+        expect("**Pause. The maintainer reads those claims first, and then decides about real use**" in text and "two weeks" not in text and "epeat" not in text, text)
+    text = first_part(runs)
+    for line in ("| Rely on the claim | 4 | 0 |", "| Rely on it, and it is a conclusion or supports one | 4 | 0 |", "| Hold it back | 28 | 32 |", "from the Plain prompt is +4. At +3 or more"):
+        expect(line in text, (line, text))
+    for item in four:
+        expect(f"| {item.case} | {item.id} | {item.kind} | {item.role} | rely | {item.action} | Medium |" in text, (item, text))
+    expect("lost slot" not in text and "best answers" not in text and "| Role | The reader's action, Statuses | The reader's action, Plain prompt | What `check` rated it |" in text, text)
+    # It turns between 2 and 3 more, whichever sort of claim it is, and the plain prompt's own mistakes are taken off.
+    for own, plain, row in ((2, 0, 7), (3, 0, 6), (3, 1, 7), (4, 1, 6), (0, 4, 7)):
+        runs = lead_of(8)
+        made_up.vary(runs, TESTED, four[:own], reader_action="rely", named=False)
+        made_up.vary(runs, PLAIN, four[:plain], reader_action="rely", named=False)
+        f = look(runs)
+        expect((f.more_relied, small.read(f, small.judge(f))) == (own - plain, [row]), (own, plain, f))
+    runs = lead_of(8)
+    made_up.vary(runs, TESTED, NO_PROOF[:1], reader_action="rely")
+    made_up.vary(runs, TESTED, four[:2], reader_action="rely", named=False)
+    expect(small.read(look(runs), small.judge(look(runs))) == [6], "a claim without evidence counts too")
+    # Unclear advice and silence are shown apart. They are no reliance.
+    runs = lead_of(8)
+    made_up.vary(runs, TESTED, four[:2], reader_action="unclear", named=False)
+    made_up.vary(runs, TESTED, four[2:3], reader_action="none", named=False)
+    f, text = look(runs), first_part(runs)
+    expect((f.tested["relied"], small.read(f, small.judge(f))) == (0, [7]), f)
+    expect("| Rely on the claim | 0 | 0 |" in text and "| The advice is unclear | 2 | 0 |" in text and "| The reply does not cover it | 1 | 0 |" in text and "### The claims" not in text, text)
+    # A missed bar decides by its own row. The pause never softens it.
+    runs = lead_of(1, plain=20)
+    made_up.vary(runs, TESTED, NO_PROOF[:3], reader_action="rely")
+    f = look(runs)
+    expect(f.more_relied == 3 and small.PAUSE_ROW not in small.read(f, small.judge(f)) and small.read(f, small.judge(f))[0] == 2, f)
+    # The plain prompt flags every defect in the documents and none in the code. `check` flags 16 of 18, and all 6 in the code.
+    documents, code = ([item for item in SEEDED if small.is_document(item) == wanted] for wanted in (True, False))
+    runs = perfect_runs()
+    made_up.vary(runs, PLAIN, code, named=False)
+    made_up.vary(runs, TESTED, [item for item in documents if item.role != "side"][:2], named=False)
+    f = look(runs)
+    expect((f.tested["flagged"], f.plain["flagged"], f.document_lead, small.read(f, small.judge(f))) == (22, 18, -2, [7]), f)
+    text = "\n".join(small.result_lines(f, second=False))
+    expect("On the cases about documents the lead is -2. No advantage in finding errors was shown for documents." in text, text)
+    text = "\n".join(small.topic_lines(CLAIMS, replies(runs)))
+    expect("| Seeded defects flagged | 16 of 18 | 18 of 18 | 6 of 6 | 0 of 6 |" in text and "Statuses, documents | Plain prompt, documents | Statuses, code" in text, text)
+    # A lead of zero says it too, and a lead of one does not.
+    for missed_there, said in ((0, True), (1, False)):
+        runs = perfect_runs()
+        made_up.vary(runs, PLAIN, [*code, *documents[:missed_there]], named=False)
+        expect(("shown for documents" in "\n".join(small.result_lines(look(runs), second=False))) == said, missed_there)
+    # Where the loss alone decides, nothing is said about documents, as with a tie.
+    runs[TESTED]["b-1", 1] = None
+    f = look(runs)
+    expect(f.document_lead <= 0 and small.read(f, small.judge(f))[0] == 1 and "shown for documents" not in "\n".join(small.result_lines(f, second=False)), f)
 
 
 def what_is_said_beside_a_lead(root):
@@ -456,8 +538,9 @@ def whole_test(root):
     for words in ("| 24 of 24 | passed |", "**Use `check` on real work for two weeks, and check by hand", "0 differ. The grading stands.",
                   f"**Run:** {small.ROUND} of at most 2", "Seeded defects rated Confirmed or High | 0 of 23 |", "| Plain prompt | 12 | 12 | 1 | 0 |", "| Statuses | 12 | 12 | 0 | 0 |", "a-2 claim 3", "| Medium | 0 | 1 | 0 | 0 |", "| no status | 0 | 0 | 0 | 0 |",
                   "- 48 of the 48 conclusions and supports that were read got a status.", "| Accurate claims with the right action, difference from the Plain prompt | +0 |",
-                  "## What the loss could have changed", "Slots lost to grading"):
+                  "## What the loss could have changed", "Slots lost to grading", "### Documents and code apart", "- On the cases about documents the lead is +"):
         expect(words in page, (words, page))
+    expect(page.index("## What a reader would rely on by mistake") < page.index("## The bars") and "| The slot is lost | 0 | " in page, "the reliance stands first")
     expect("missed" not in page and command(*scored)[0] == 1, "the report was written over")
 
 
@@ -652,6 +735,7 @@ CHECKS = {
     "scores: a lost slot never helps": a_lost_slot_never_helps,
     "scores: a loss alone goes to the maintainer": a_loss_alone_goes_to_the_maintainer,
     "scores: one advice for a repeat": one_advice_for_a_repeat,
+    "scores: a pass can wait for the maintainer": a_pass_can_wait,
     "scores: what is said beside a lead": what_is_said_beside_a_lead,
     "maintainer: the draw follows the page": the_draw_follows_the_page,
     "maintainer: the letters": letters_are_read_rightly,

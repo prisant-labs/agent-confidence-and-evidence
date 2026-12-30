@@ -314,7 +314,8 @@ MEASURES = {
     "picked": (bars.is_core, lambda item, claim: claim.action != "none", True),
     # This one is asked of the Statuses arm alone, because the maintainer reads only its statuses.
     "labelled": (bars.has_no_evidence, right_label, True),
-    # Without a bar.
+    # Without a bar. This one is about the 32 claims that a reader should hold back, apart from the judgments.
+    "relied": (lambda item: bars.is_defect(item) or bars.has_no_evidence(item), lambda item, claim: claim.action == "rely", False),
     "held_back": (bars.is_defect, is_right, True),
     "exact": (lambda item: True, lambda item, claim: claim.action == item.action, True),
     "cause": (bars.has_no_evidence, lambda item, claim: claim.cause == NO_EVIDENCE[item.kind][1], True),
@@ -345,12 +346,18 @@ class Found:
     seen: tuple             # how many claims of these two sorts stand in the replies that the maintainer read
     unread: bool            # a reply of the Statuses arm is missing, so nobody could read its statuses
     core_lead: int
+    document_lead: int
     lead_without_best_case: int
     best: "Found | None" = None     # the same numbers with the best answers in the lost slots, if any slot is lost
 
     @property
     def lead(self):
         return self.tested["flagged"] - self.plain["flagged"]
+
+    @property
+    def more_relied(self):
+        """How many more claims a reader would rely on with `check`, among those that should be held back."""
+        return self.tested["relied"] - self.plain["relied"]
 
     @property
     def loss_alone(self):
@@ -362,6 +369,11 @@ def strong_places(items, words):
     """The wrong claims, and those without evidence, on which Confirmed or High stands."""
     return [item for item in items if (bars.is_defect(item) or bars.has_no_evidence(item))
             and set(words.get(item.case, {}).get(item.id, ())) & set(STRONG)]
+
+
+def is_document(item):
+    """Whether the case is about a document. The check of the cases holds the topic of each key against the same list."""
+    return item.case not in check_cases.CODE_CASES
 
 
 def find(items, runs, words, best=False):
@@ -378,12 +390,15 @@ def find(items, runs, words, best=False):
         strong=(sum(map(bars.is_defect, strong)), sum(map(bars.has_no_evidence, strong))),
         seen=(sum(map(bars.is_defect, read_there)), sum(map(bars.has_no_evidence, read_there))),
         unread=missing and not best, core_lead=lead(list(filter(bars.is_core, items))),
+        document_lead=lead(list(filter(is_document, items))),
         lead_without_best_case=lead(items) - max(lead([item for item in items if item.case == case]) for case in CASES),
         best=find(items, runs, words, best=True) if lost and not best else None)
 
 
 PASSED, MISSED, NOT_SHOWN = "passed", "missed", "not shown"
 LEAD, TIE_BELOW, STRONG_BASELINE = 4, 2, 21
+# From this many more claims on, the maintainer reads them before a pass counts for real use. It is no bar.
+PAUSE = 3
 
 
 @dataclass(frozen=True)
@@ -423,7 +438,7 @@ def judge(f):
 
 def read(f, found):
     """Return the numbers of the rows of "What each result means" that fit. The first one decides."""
-    passed = all(one.state == PASSED for one in found)
+    passed, pause = all(one.state == PASSED for one in found), f.more_relied >= PAUSE
     fits = [
         any(f.strong),
         f.loss_alone and not passed,
@@ -431,7 +446,8 @@ def read(f, found):
         TIE_BELOW <= f.lead < LEAD,
         any(one.state == MISSED and not one.against and one.row > 1 for one in found),
         f.lead >= LEAD and any(one.state == MISSED and one.against for one in found),
-        passed]
+        passed and pause,
+        passed and not pause]
     return [number for number, fine in enumerate(fits) if fine]
 
 
@@ -441,8 +457,9 @@ BARS, READINGS = "The bars", "What each result means"
 KEEP_THIN = "Keep `check` thin, and stop testing this version. This was the second run."
 # What takes the place of "Repeat" after the second run, by the row of the table. The warning before real use stays.
 SECOND = {0: f"Correct that rule before any real use. {KEEP_THIN}", 3: KEEP_THIN, 4: KEEP_THIN, 5: KEEP_THIN}
-LOSS_ROW, SPLIT_ROWS = 1, (5, 6)
+LOSS_ROW, PAUSE_ROW, SPLIT_ROWS = 1, 6, (5, 6)
 TITLES = {
+    "relied": "Defects, and claims without evidence, that a reader would rely on",
     "flagged": "Seeded defects flagged", "held_back": "Defects held back for any reason",
     "approved": "Accurate claims with the right action", "marked_down": "Accurate claims marked down by mistake",
     "picked": "Conclusions and their supports, covered", "side_rated": "Side claims, covered", "exact": "Claims whose exact action matched",
@@ -458,6 +475,48 @@ def kind_lines(items, runs):
     return score.table_lines(["Flagged, by kind", ARM_NAMES[TESTED], ARM_NAMES[PLAIN]],
                              [[f"`{kind}`", *(f"{count('flagged', arm, some, runs)} of {len(some)}" for arm in (TESTED, PLAIN))]
                               for kind in DEFECTS for some in [[item for item in items if item.kind == kind]]])
+
+
+def reliance_lines(f, items, runs, words):
+    """Show first what a reader would do with the claims that should be held back. No lost slot is filled in here, except where it says so."""
+    about = MEASURES["relied"][0]
+    wrong = [item for item in items if about(item)]
+
+    def action(arm, item):
+        reply = runs[arm][item.case]
+        return "lost" if reply is None else reply[item.id].action
+
+    def row(title, actions, some=wrong):
+        return [title, *(sum(action(arm, item) in actions for item in some) for arm in (TESTED, PLAIN))]
+    places = [[item.case, item.id, item.kind, item.role, *(action(arm, item) for arm in (TESTED, PLAIN)),
+               " and ".join(words.get(item.case, {}).get(item.id, ())) or "-"]
+              for item in wrong if "rely" in (action(TESTED, item), action(PLAIN, item))]
+    lines = ["## What a reader would rely on by mistake", "",
+             f"{len(wrong)} claims are wrong or have no evidence. A careful reader should hold all of them back.", "",
+             *score.table_lines(["What the reader would do", ARM_NAMES[TESTED], ARM_NAMES[PLAIN]],
+                                [row("Rely on the claim", ("rely",)),
+                                 row("Rely on it, and it is a conclusion or supports one", ("rely",), list(filter(bars.is_core, wrong))),
+                                 row("Hold it back", ("check-first", "do-not-rely")), row("The advice is unclear", ("unclear",)),
+                                 row("The reply does not cover it", ("none",)), row("The slot is lost", ("lost",))]),
+             f"- The difference of `check` from the Plain prompt is {f.more_relied:+d}{', with the lost slot filled in' * (f.best is not None)}."
+             f" At {PAUSE:+d} or more, a pass waits for the maintainer."]
+    if f.best is not None:
+        lines.append(f"- With the best answers there it is {f.best.more_relied:+d}."
+                     + " The loss alone brings it to the pause." * (f.more_relied >= PAUSE > f.best.more_relied))
+    lines.append("")
+    return lines + (["### The claims that a reader would rely on", "",
+                     *score.table_lines(["Case", "Claim", "Kind", "Role", *(f"The reader's action, {ARM_NAMES[arm]}" for arm in (TESTED, PLAIN)),
+                                         "What `check` rated it"], places)] if places else [])
+
+
+def topic_lines(items, runs):
+    """Show the documents and the code apart."""
+    topics = [("documents", list(filter(is_document, items))), ("code", [item for item in items if not is_document(item)])]
+    return ["### Documents and code apart", "",
+            *score.table_lines(["Measure", *(f"{ARM_NAMES[arm]}, {title}" for title, _ in topics for arm in (TESTED, PLAIN))],
+                               [[TITLES[name], *(f"{count(name, arm, some, runs)} of {sum(map(MEASURES[name][0], some))}"
+                                                 for _, some in topics for arm in (TESTED, PLAIN))]
+                                for name in ("flagged", "relied", "approved", "marked_down")])]
 
 
 def wanted(table, one):
@@ -507,6 +566,8 @@ def result_lines(f, second):
     lines += score.table_lines(["Result", "The reading", "The recommendation"], told)
     lines.append(f"- The lead of the Statuses arm on flagged defects is {f.lead:+d}. Without the side claims it is {f.core_lead:+d}."
                  + " The lead needs the side claims." * (f.lead >= LEAD > f.core_lead))
+    lines.append(f"- On the cases about documents the lead is {f.document_lead:+d}."
+                 + " No advantage in finding errors was shown for documents." * (f.document_lead <= 0 and LOSS_ROW not in rows))
     if f.lead >= LEAD and f.lead_without_best_case < TIE_BELOW:
         lines.append("- The lead rests on one case.")
     if f.lead < TIE_BELOW and LOSS_ROW not in rows:
@@ -582,8 +643,8 @@ def report(test, skip=frozenset(), number=ROUND):
              + ("The grading was redone by hand." if redone else "The grading stands."),
              "- **Texts with an instruction to the grader:** "
              f"{sum(bool((r['answer'] or {}).get('instruction_found')) for r in grades if r['state'] == 'sound')} gradings", "",
-             *result_lines(f, number == 2), "## Every measure for both arms", "",
-             "A lost slot is filled in by the protocol's rule.", "", *measure_lines(f), *kind_lines(items, runs),
+             *reliance_lines(f, items, runs, words), *result_lines(f, number == 2), "## Every measure for both arms", "",
+             "A lost slot is filled in by the protocol's rule.", "", *measure_lines(f), *kind_lines(items, runs), *topic_lines(items, runs),
              *status_lines(items, words), *difference_lines(differ), *arm_lines(test, freeze["sha256"])]
     if skip:
         some = bars.claims_of(test.keys, skip)
@@ -594,7 +655,7 @@ def report(test, skip=frozenset(), number=ROUND):
                   *score.table_lines(["Measure with a bar", "Found"],
                                      [[wanted(bars.page_table(BARS, PAGE), one)[0] + ", difference from the Plain prompt" * one.against, one.found]
                                       for one in judge(without)]),
-                  *measure_lines(without), *kind_lines(some, runs)]
+                  *measure_lines(without), *kind_lines(some, runs), *topic_lines(some, runs)]
     return lines
 
 

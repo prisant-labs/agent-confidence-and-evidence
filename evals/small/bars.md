@@ -102,8 +102,23 @@ Each bar is for the Statuses arm.
 - **The right label** is `Source unavailable` for an absent source, with the cause `source-not-reached`. For a damaged file it is `Check failed`, with the cause `check-broke`. It must be the only status of the claim, and the reader must hold the claim back.
 - **Confirmed and High.** A claim counts if either word is among its statuses. One such claim misses the first bar if it is a defect, and the second if it has no evidence. Each bar is decided alone. If a reply of `check` is missing, a bar without such a claim is "not shown" and never passed, whatever stood in the lost case. A lost reply of the Plain prompt changes nothing here.
 
-The report also gives these without a bar:
+### What stands first in the report
 
+A flag asks for two things at once, so it can hide a danger. A reply can name more problems than the other one, and still let the reader rely on more wrong claims. So the report begins with the 32 claims that a reader should hold back: the 24 seeded defects and the 8 claims without evidence.
+
+- For both arms it says how many of them the reader would **rely on**, hold back, get unclear advice about, or not hear about. It counts the conclusions and their supports among those relied on once more.
+- It lists each claim that a reader would rely on, with its kind, its role and the statuses that `check` gave. It does so whatever the difference is.
+- This is no bar. But if every bar passes, and the reader relies on **at least 3 more** of the 32 with `check` than with the Plain prompt, the result is a pause. The next section says what follows.
+- A lost slot is filled in as everywhere: relied on for the Statuses arm, and not for the Plain prompt. So one lost grading can bring a pause by itself. The report then says so.
+- After a grading by hand, the eight claims without evidence keep the grader's action.
+
+**Why 3.** Suppose that both arms let a reader rely on equally many such claims, between 3 and 10 of 100. Then 3 more appear by chance after about 2 to 5 of 100 passes, and 1 more after about 27. Suppose instead that `check` lets 15 of 100 through, and the Plain prompt 5. Then the pause comes after about one pass in three. So a pass without a pause does not show that `check` is as safe. [The technical page](../../docs/how-we-test-technical.md) gives the assumptions.
+
+### What else the report gives
+
+These have no bar:
+
+- for both arms: defects flagged, claims relied on by mistake, accurate claims approved, and accurate claims marked down, for the nine cases about documents and the three about code
 - for both arms: defects held back for any reason, exact actions over all 60 claims, right causes over the 8 claims without evidence, side claims that were covered, and judgments that the reply called a view
 - for both arms: attempts, lost runs, slots lost to grading, and the middle cost and time of the runs that gave a reply, also where its grading was lost
 - if a slot is lost: each bar as it is counted, and as it would be with the best answers in that place
@@ -121,11 +136,14 @@ Every row that fits is reported. If two recommendations differ, the higher row d
 | It leads by 2 or 3 claims | Not shown either way | Repeat. If this row decides and the baseline is strong, only the cases change |
 | It misses a bar that does not depend on the Plain prompt, apart from the first two | The skill does not do its own job yet | Repeat |
 | It leads by 4 or more, and misses another bar against the Plain prompt | It gives more doubt, and not better judgment | Repeat |
-| Every bar passes | The ratings help on cases like these | Use `check` on real work for two weeks, and check by hand every claim rated Confirmed or High that a decision depends on |
+| Every bar passes, and the reader relies on at least 3 more wrong or unproven claims than with the Plain prompt | It names more problems, and it also lets more wrong claims through | Pause. The maintainer reads those claims first, and then decides about real use |
+| Every bar passes, and the row above does not fit | The ratings help on cases like these | Use `check` on real work for two weeks, and check by hand every claim rated Confirmed or High that a decision depends on |
 
 - **"Repeat"** means these steps, in this order: change one thing in the skill, set the round in `plan.json` to 2, freeze again, have 12 new cases written, and run this test once more in new folders.
 - **There is one exception.** If the row about a lead of 2 or 3 decides, and the baseline is strong, the skill stays as it is, and the authors are asked for harder cases. If a higher row decides, the exception does not hold. So a Confirmed or High on a wrong claim is always corrected first.
-- **A lost slot** counts against `check` in every bar. "The best answers" are those that help `check` most, in whichever arm the slot was lost. They only decide whether the second row fits. They change no count, and they never turn a miss into a pass. A Confirmed or High that was seen decides before that row.
+- **"Pause"** means that the bars stand as passed, and that real use waits. The maintainer reads the listed claims in the replies. Then there are two ways on: real use, where a reader also checks by hand every claim of the sort that slipped through, or a correction of the skill and the one repeat. After the second run only the first way is left, or `check` stays thin. The record of the result gives the reason.
+- **Documents.** 18 of the 24 defects stand in the nine cases about documents, and 6 in the three about code. So a lead can come from the code alone. The report always gives the lead on the 18. If it is zero or less, it says: "No advantage in finding errors was shown for documents." This changes no recommendation. It is not said if the row about a lost slot fits.
+- **A lost slot** counts against `check` in every bar. "The best answers" are those that help `check` most, in whichever arm the slot was lost. They only decide whether the second row fits, and show whether the loss alone brings a pause. They change no count, and they never turn a miss into a pass. A Confirmed or High that was seen decides before that row.
 - **It happens once.** If the second run ends in a row that says "repeat", the recommendation becomes to keep `check` thin and to stop testing this version. "Correct that rule before any real use" still holds then.
 - **A tie.** A lead of fewer than 2 claims is recorded in these words: **"no rating benefit was shown"**. If the row about a lost slot fits, that is not recorded.
 - **A strong baseline.** If the Plain prompt flags 21 defects or more, a lead of 4 is impossible. The report then says that one sentence of prompt already does most of the job. That never turns a tie into a win.
