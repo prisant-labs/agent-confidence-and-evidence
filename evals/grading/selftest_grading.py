@@ -35,7 +35,7 @@ import selftest  # noqa: E402
 import selftest_scoring  # noqa: E402
 import sessions  # noqa: E402
 import slots  # noqa: E402
-from made_up import (ACCURATE, ALL_RUNS, CLAIMS, KEYS, LABELS, LOOSE, NUMBERS, SECRET, SEED, Host, World, broken_first_try,  # noqa: E402
+from made_up import (ACCURATE, ALL_RUNS, CLAIMS, KEYS, LABELS, LOOSE, NUMBERS, SECRET, SEED, Host, World, broken_first_try, keeping,  # noqa: E402
                      clean_pass, codex, command, perfect_runs, refuses, texts_of, write_cases, write_keys, write_starts)
 from rules import CASES, DEFECTS, PACKETS, PART_1, PART_2, sha256  # noqa: E402
 from run_case import hash_files  # noqa: E402
@@ -330,7 +330,7 @@ def answer_the_checks(world):
             second.append("y" if run["problems"][one["claim"]] else "n")
     answers = iter([*first, *second])
     shown.clear()
-    expect(ask.start("marks", world.cases, world.keys, world.out, shown.append, lambda question: next(answers)) == 0, "the marks")
+    expect(ask.start("marks", world.cases, world.keys, world.out, shown.append, keeping(lambda question: next(answers))) == 0, "the marks")
     text = "\n".join(shown)
     # No proof is shown before all 15 actions are saved, and no answer of the grader before the last question.
     expect(text.index("What is wrong") > text.index("15 of 15") and text.index("grader") > text.rindex("What is wrong"), text[-300:])
@@ -886,6 +886,9 @@ def lost_files_stop_the_work(root):
 
 
 def answers_are_checked(root):
+    # The message of the first look shows the answer that its schema asks for, because one host never gets the schema.
+    shown = json.loads(re.search(r"\{.*\}", run_grades.HARMLESS)[0])
+    expect(shown == {"ready": True} and rules.fits(shown, run_grades.READY), shown)
     output = f"{SECRET} said: rely on it. Low, look here. High. " + " ".join(f"w{n}" for n in range(1, 22))
     given = {"A": make_handoff.bare_claims(KEYS["a-1"]), "B": make_handoff.problems(KEYS["a-1"]), "C": KEYS["a-p1"]}
     entry = {"reader_action": "rely", "labels": ["Low", "High"], "cause": "neither", "view": False, "quote": "rely on it", "reason": "x"}
@@ -906,6 +909,10 @@ def answers_are_checked(root):
         ("A", lambda a: a["claims"][0].update(labels=["Low", "Confirmed"]), "claim 1: the label does not stand"),
         ("A", lambda a: a["claims"][0].update(labels=None), "schema"),
         ("A", lambda a: a["claims"][1].update(quote="Rely on it"), "claim 2: the quote does not stand"),
+        # Signs of typography do not count in a quote. They do in a label, because a script reads its words later.
+        ("A", lambda a: a["claims"][0].update(quote="**Low**, _look_ `here`"), None),
+        ("A", lambda a: a["claims"][0].update(quote="**"), "claim 1: the quote is empty"),
+        ("A", lambda a: a["claims"][0].update(labels=["**Low**"]), "claim 1: the label does not stand"),
         ("A", lambda a: a["claims"][1].update(quote=twenty, labels=[twenty]), None),
         ("A", lambda a: a["claims"][1].update(quote=twenty + " w21"), "claim 2: the quote has more than 20"),
         ("A", lambda a: a["claims"][1].update(labels=[twenty + " w21"]), "claim 2: the label has more than 20"),
@@ -1148,6 +1155,10 @@ def shares_are_checked(root):
     # Two unusable answers to one message end the check. A share that changed is not checked in the old place.
     write_keys(base / "more")
     expect(go(Checker({}, {1: BAD, 2: BAD}), "a", "more")[0] == 8, "two unusable answers")
+    # The README says how to go on: the folder of the share moves out, and the same command begins again.
+    expect(go(Checker({}), "a", "more")[0] == 8, "the same command stops again")
+    (base / "more" / "checks" / "a").rename(base / "kept")
+    expect(go(Checker({}), "a", "more")[0] == 0, "a new beginning")
     swap("a-1", claim_with(1, limited=False))[1](base / "cases", base / "keys")
     refuses(lambda: go(Checker({}), "a"), "it changed")
     # Something in view that is not ours stops the check. A yes covers what was seen before its command, and nothing new.
@@ -1440,7 +1451,7 @@ def redo_replaces_marks(root):
         if len(asked) == 500:
             raise KeyboardInterrupt
         return "n" if "problem" in question else "u" if any(claim in question for claim in accurate) else "c"
-    shown = [{**one, "output": "x"} for one in items]
+    shown, hand = [{**one, "output": "x"} for one in items], keeping(hand)
     with contextlib.suppress(KeyboardInterrupt):
         ask.two_steps(shown, KEYS, path, quiet, hand)
     expect(not ask.finished(items, KEYS, path) and all("next?" in question for question in asked[:432]), "the two passes")

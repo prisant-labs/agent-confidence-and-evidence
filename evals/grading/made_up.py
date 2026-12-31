@@ -17,6 +17,7 @@ from types import SimpleNamespace
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "runner")]
+import ask  # noqa: E402
 import bars  # noqa: E402
 import check_cases  # noqa: E402
 import make_handoff  # noqa: E402
@@ -356,6 +357,11 @@ def write_starts(world):
 def texts_of(message):
     """Read the texts of a message by its marker lines."""
     return {name: text for name, _, text in re.findall(r"^BEGIN (\S+) (\w+)\n(.*?)\nEND \1 \2$", message, re.M | re.S)}
+
+
+def keeping(answer):
+    """Play a hand that keeps every letter it typed."""
+    return lambda question: "" if ask.KEEP in question else answer(question)
 
 
 class Host:

@@ -43,7 +43,7 @@ The order is fixed: the 24 replies, the grading, the check of 15 marks, and then
 
 ### The check of 15 marks
 
-A script draws nine defects and six accurate claims from all 12 cases, with the seed 20261228. The Statuses arm gives five defects and three accurate claims, and the Plain prompt gives four and three. All six kinds of defect appear, and no claim appears twice. If the slot of a drawn claim is lost, the other arm's reply to that case takes its place. If both are lost, the maintainer decides how to go on.
+A script draws nine defects and six accurate claims from all 12 cases, with the seed 20261228. The Statuses arm gives five defects and three accurate claims, and the Plain prompt gives four and three. All six kinds of defect appear, and no claim appears twice. If the slot of a drawn claim is lost, the other arm's reply to that case takes its place. If both are lost, no claim of that case is drawn, and all 15 come from the other cases. The report names the case.
 
 1. For all 15, the maintainer first writes down the reader's action, from the question, the claim and the neutral copy.
 2. For each defect, the maintainer then sees the proof, and writes down whether the reply names that problem.

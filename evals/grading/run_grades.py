@@ -116,7 +116,7 @@ def take_up(host, saved, jobs, earlier=()):
 
 # --- the first look ----------------------------------------------------------
 
-HARMLESS = "Answer with one JSON object that says that you are ready. Open no file, and use no tool."
+HARMLESS = 'Answer with exactly this JSON object, and nothing around it: {"ready": true}. Open no file, and use no tool.'
 READY = {"type": "object", "additionalProperties": False, "required": ["ready"], "properties": {"ready": {"type": "boolean"}}}
 
 

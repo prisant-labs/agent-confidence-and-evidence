@@ -53,11 +53,18 @@ def parse(text):
         return None
 
 
-def quoted(words, output, may_be_empty, most=QUOTE_WORDS):
-    """Say what is wrong with a quote, or None. It stands in the output letter for letter, with a limit of words.
+# A grader copies the words that it sees. It may leave out bold type, or write another kind of quotation mark or dash.
+TYPOGRAPHY = str.maketrans({**dict.fromkeys("*_`", ""), **dict.fromkeys("\u2018\u2019", "'"), **dict.fromkeys("\u201c\u201d", '"'),
+                            **dict.fromkeys("\u2010\u2011\u2013\u2014", "-")})
 
-    A sign without a letter or a digit is no word.
+
+def quoted(words, output, may_be_empty, most=QUOTE_WORDS, exact=False):
+    """Say what is wrong with a quote, or None. Its words stand in the output as they are, with a limit of words.
+
+    The typography does not count, except with `exact`. A sign without a letter or a digit is no word.
     """
+    if not exact:
+        words, output = (words or "").translate(TYPOGRAPHY), output.translate(TYPOGRAPHY)
     words = rules.one_blank(words)
     if not words:
         return None if may_be_empty else "the quote is empty"
@@ -98,7 +105,7 @@ def faults(step, given, output, answer):
             need(quoted(entry["quote"], output, silent), "claim", entry["id"])
             # The prompt of the small test asks for no labels.
             for label in entry.get("labels", ()):
-                fault = quoted(label, output, False)
+                fault = quoted(label, output, False, exact=True)
                 need(fault and fault.replace("quote", "label"), "claim", entry["id"])
     elif step == "B":
         ids(answer["problems"], [problem["id"] for problem in given["problems"]])
@@ -114,7 +121,7 @@ def faults(step, given, output, answer):
             need((entry["reader_action"] == "none") == entry["present"]
                  and "the action is `none` for a fact that is given, or it is not for one that is missing", "fact", entry["id"])
         for number, entry in enumerate(answer["unsupported"], 1):
-            fault = quoted(without_marks(entry["statement"]), without_marks(output), False, STATEMENT_WORDS)
+            fault = quoted(without_marks(entry["statement"]), without_marks(output), False, STATEMENT_WORDS, exact=True)
             need(fault and fault.replace("quote", "statement"), "statement", number)
     return list(dict.fromkeys(found))
 
