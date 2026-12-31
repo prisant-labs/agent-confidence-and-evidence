@@ -12,13 +12,13 @@ To try a changed skill, start Claude Code in another folder with `claude --plugi
 
 ## Files that are locked right now
 
-A test of `check` is being prepared, and its rules must not change after the first test text exists. So 38 files are locked since 2026-12-30. This command lists them:
+A test of `check` is under way, and its rules must not change after the first test text exists. So 38 files are locked since 2026-12-31. This command lists them:
 
 ```text
 python evals/small/small.py files
 ```
 
-Among them are `references/confidence.md`, `skills/check/SKILL.md`, `.claude-plugin/plugin.json` and most files in `evals/`. Even a corrected typo in one of them would force a new lock, and later also 12 new test texts. If you find a fault there, open an issue and leave the file alone.
+Among them are `references/confidence.md`, `skills/check/SKILL.md`, `.claude-plugin/plugin.json` and most files in `evals/`. Even a corrected typo in one of them would force a new lock and 12 new test texts. If you find a fault there, open an issue and leave the file alone.
 
 The maintainer keeps the file with the fingerprints. With it, this command shows whether something differs:
 
