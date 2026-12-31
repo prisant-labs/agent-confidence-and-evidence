@@ -22,7 +22,7 @@ This page is for agents that change the repository. An agent that only uses the 
 
 ## Locked files
 
-A test of `check` is being prepared, and 38 files are locked since 2026-12-30. `python evals/small/small.py files` lists them. They include `references/confidence.md`, `skills/check/SKILL.md`, `.claude-plugin/plugin.json` and most of `evals/`.
+A test of `check` is being prepared, and 38 files are locked since 2026-12-31. `python evals/small/small.py files` lists them. They include `references/confidence.md`, `skills/check/SKILL.md`, `.claude-plugin/plugin.json` and most of `evals/`.
 
 - Do not change a locked file, not even a typo. Tell the maintainer what you found.
 - Never open a test case, an answer key or a grader's mark.

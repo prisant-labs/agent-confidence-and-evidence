@@ -157,7 +157,7 @@ class Work:
     def __init__(self, table, done, most_tries, allowed, beside):
         self.table, self.done, self.most_tries, self.allowed = table, done, most_tries, allowed
         self.beside = beside    # the lost slots of each arm in the other handovers of the test
-        # The two gradings of one output. When one is lost, the other is not needed any more.
+        # The two gradings of one output. When one is lost, the full test does not need the other any more.
         self.partners = {name: [*slot["folders"].values()] for slot in table["slots"] for name in slot["folders"].values()}
 
     def state(self, name):
@@ -169,7 +169,7 @@ class Work:
     def next(self, busy):
         """The names are hashes, so their order is the shuffled one. A retry follows its first try at once."""
         ready = [name for name in sorted(self.done) if name not in busy and self.state(name) == OPEN
-                 and not any(self.state(partner) == LOST for partner in self.partners.get(name, ()))]
+                 and (check_grades.GRADE_BOTH or not any(self.state(partner) == LOST for partner in self.partners.get(name, ())))]
         return min(ready, key=lambda name: (not self.done[name], name), default=None)
 
     def too_many_lost(self):

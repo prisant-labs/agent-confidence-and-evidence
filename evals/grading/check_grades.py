@@ -258,6 +258,11 @@ def check_accepted(saved):
 
 # --- too many lost slots (bars.md, "Attempts and lost slots") ----------------
 
+# The small test sets this. It also uses the saved grading of a lost slot, so it always does both. Otherwise the order of the
+# folder names, which is chance, would decide whether there is one.
+GRADE_BOTH = False
+
+
 def is_lost(slot, states):
     """A slot is lost without an output, or when one of its judgments is lost."""
     return slot["id"] is None or any(states[name] == LOST for name in slot["folders"].values())

@@ -31,7 +31,7 @@ def open_results(keys_folder, out, allow_lost=None, judging=None, yes=False):
     """Return the table, and the state of each grading. Every step after the last grading begins here, with the clearance."""
     check_grades.clear(keys_folder, out, allow_lost, judging, yes)
     table, states = check_grades.read_table("arms", keys_folder, out)
-    if any(states[name] == OPEN and not is_lost(slot, states) for slot in table["slots"] for name in slot["folders"].values()):
+    if any(states[name] == OPEN and (check_grades.GRADE_BOTH or not is_lost(slot, states)) for slot in table["slots"] for name in slot["folders"].values()):
         raise Refused("some gradings are still open. Finish them first")
     return table, states
 

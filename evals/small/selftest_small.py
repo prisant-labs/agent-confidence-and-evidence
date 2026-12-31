@@ -5,6 +5,7 @@ Exit code 0 means every check passed, and 1 means at least one failed or did not
 The material is the nonsense of grading/made_up.py. The steps that belong to the full test are checked there.
 """
 import argparse
+import itertools
 import json
 import re
 import subprocess
@@ -22,6 +23,7 @@ import made_up  # noqa: E402
 import ask  # noqa: E402
 import rules  # noqa: E402
 import run_batch  # noqa: E402
+import run_grades  # noqa: E402
 import selftest  # noqa: E402
 import selftest_batch  # noqa: E402
 import slots  # noqa: E402
@@ -117,13 +119,16 @@ def replies(runs):
     return {arm: {case: one(arm, case) for case in CASES} for arm in ARMS}
 
 
-def look(runs, missing=()):
-    """`missing` names cases whose reply is not there, and not only without a grading."""
+def look(runs, missing=(), read=None, saved=None):
+    """`missing` names cases whose reply is not there, and not only without a grading.
+
+    `read` holds the statuses of a reply whose grading is lost, if they are not perfect, and `saved` what small.known() returns.
+    """
     words = {case: {ident: tuple(entry["labels"]) for ident, entry in KEPT[case].items()} for case in CASES if case not in missing}
     for case in CASES:
         if runs[TESTED][case, 1]:
             words[case] = {ident: tuple(entry["labels"]) for ident, entry in runs[TESTED][case, 1]["claims"].items()}
-    return small.find(CLAIMS, replies(runs), words)
+    return small.find(CLAIMS, replies(runs), {**words, **(read or {})}, saved or {})
 
 
 # The replies of `check` to each case when everything is right. A lost grading leaves its reply there.
@@ -270,6 +275,88 @@ def a_loss_alone_goes_to_the_maintainer(root):
     expect(look(lead_of(8)).best is None and "loss" not in "\n".join(small.result_lines(look(lead_of(1)), second=False)), "a loss without a lost slot")
 
 
+def what_is_known_about_a_loss_stays(root):
+    """No grading can change a status that the maintainer read, or an answer of the other grading that was saved."""
+    def lose(runs, arm, case, step):
+        """Lose one grading, or both. Return the statuses that were read, and the answers that are left."""
+        marks = runs[arm][case, 1]
+        first = {ident: {"action": one["reader_action"], "cause": one["cause"], "view": one["view"]} for ident, one in marks["claims"].items()}
+        left = {ident: {**({} if "A" in step else first[ident]),
+                        **({"named": marks["problems"][ident]} if "B" not in step and ident in marks["problems"] else {})} for ident in first}
+        runs[arm][case, 1] = None
+        return {"read": {case: {ident: tuple(one["labels"]) for ident, one in marks["claims"].items()}} if arm == TESTED else {}, "saved": {(arm, case): left}}
+
+    def first_row(f, second=False):
+        return small.read(f, small.judge(f))[0]
+    # Two of the eight labels are wrong, and one of them stands in the lost slot. It is the finding of a review.
+    for there, other in itertools.permutations(NO_PROOF, 2):
+        if there.case == other.case:
+            continue
+        right = [made_up.label_of(there)]
+        for labels, row, best in ((["Low"], 4, 6), ([], 4, 6), ([*right, "Low"], 4, 6), (right, 1, 7), (["High"], 0, 6)):
+            runs = lead_of(8)
+            made_up.vary(runs, TESTED, [other], labels=["Low"])
+            made_up.vary(runs, TESTED, [there], labels=labels)
+            whole = look(runs)
+            known = lose(runs, TESTED, there.case, "AB")
+            f = look(runs, **known)
+            expect((first_row(f), f.tested["labelled"], f.best.tested["labelled"]) == (row, 6, best), (there, other, labels, first_row(f), f.best.tested))
+            expect(row == 1 or first_row(whole) == row, "the loss changed the advice")
+            # Nobody read a missing reply, so the best label is still possible there.
+            f = look(runs, missing=[there.case])
+            expect((first_row(f), f.best.tested["labelled"]) == (1, 7), (there, other))
+    runs = lead_of(8)
+    made_up.vary(runs, TESTED, NO_PROOF[:2], labels=["Low"])
+    f = look(runs, **lose(runs, TESTED, NO_PROOF[0].case, "AB"))
+    for second in (False, True):
+        text = "\n".join(small.result_lines(f, second))
+        expect("| 6 of 8 | 6 of 8 |" in text and "these would still be missed: Claims without evidence, given the right label." in text, text)
+        expect((small.KEEP_THIN in text, "The maintainer decides" in text) == (second, False), text)
+
+    # Case b-1 has four accurate claims. `check` marks all of them down, and one more elsewhere.
+    accurate = [item for item in ACCURATE if item.case == "b-1"] + [item for item in ACCURATE if item.case != "b-1"][:1]
+    for step, row, best in (("B", 4, 5), ("A", 1, 1), ("AB", 1, 1)):
+        runs = lead_of(8)
+        made_up.vary(runs, TESTED, accurate, reader_action="check-first")
+        f = look(runs, **lose(runs, TESTED, "b-1", step))
+        expect((first_row(f), f.tested["marked_down"], f.best.tested["marked_down"]) == (row, 5, best), (step, first_row(f), f.best.tested))
+    # The other grading alone: the problems that the reply did not name stay so, and the lead with them.
+    three = [item for item in SEEDED if item.case == "a-3"]
+    for step, best in (("A", 2), ("B", 5), ("AB", 5)):
+        runs = lead_of(5, plain=19)
+        for arm in ARMS:
+            made_up.vary(runs, arm, SEEDED, named=True)
+        made_up.vary(runs, PLAIN, [item for item in SEEDED if item.case != "a-3"][:5], named=False)
+        made_up.vary(runs, TESTED, three, named=False)
+        f = look(runs, **lose(runs, TESTED, "a-3", step))
+        expect((f.lead, f.best.lead) == (2, best), (step, f.lead, f.best.lead))
+    # The plain prompt lost a slot. Its saved answers stay too, and the best answers do not make it worse than that.
+    for step, best in (("A", 0), ("B", 4), ("AB", 0)):
+        runs = lead_of(8)
+        f = look(runs, **lose(runs, PLAIN, "b-1", step))
+        expect((f.best.plain["approved"], f.best.plain["marked_down"]) == (20 + best, 4 - best), (step, f.best.plain))
+    # The counts and the bars never use what is known. They take the worst answers, as the page says.
+    for arm, step in itertools.product(ARMS, ("A", "B", "AB")):
+        one, two = lead_of(8), lead_of(8)
+        known = lose(one, arm, "a-3", step)
+        lose(two, arm, "a-3", step)
+        f, plain = look(one, **known), look(two)
+        expect(small.judge(f) == small.judge(plain) and (f.tested, f.plain) == (plain.tested, plain.plain), (arm, step))
+
+    # The report names the claims that are only assumed to be relied on, with what is known about each.
+    wrong = [item for item in (*SEEDED, *NO_PROOF) if item.case == "a-3"]
+    for step in "AB":
+        runs = lead_of(8)
+        known = lose(runs, TESTED, "a-3", step)
+        text = first_part(runs, **known)
+        for item in wrong:
+            seen = known["saved"][TESTED, "a-3"][item.id].get("action", "not known")
+            expect(f"| a-3 | {item.id} | {item.kind} | {item.role} | {seen} | {' and '.join(known['read']['a-3'][item.id])} |" in text and (seen == "not known") == (step == "A"), (step, text))
+        expect(text.count("\n| a-3 |") == len(wrong) == 4 and "### The claims in the lost slot of `check`" in text, text)
+    runs = lead_of(8)
+    expect("The claims in the lost slot" not in first_part(runs, **lose(runs, PLAIN, "a-3", "AB")), "a loss of the plain prompt adds no claim to read")
+
+
 def one_advice_for_a_repeat(root):
     """24 flags against 22, with and without a Confirmed on a defect. The exception for a strong baseline holds only in its own row."""
     for labels, row, advice in ((["Low"], 3, "**Repeat. If this row decides and the baseline is strong, only the cases change**"),
@@ -288,13 +375,14 @@ def one_advice_for_a_repeat(root):
     expect(places == sorted(places), steps)
 
 
-def first_part(runs):
+def first_part(runs, read=None, saved=None):
     """The part of the report that stands first."""
     words = {case: {ident: tuple(entry["labels"]) for ident, entry in KEPT[case].items()} for case in CASES}
     for (case, run), found in runs[TESTED].items():
         if run == 1 and found:
             words[case] = {ident: tuple(entry["labels"]) for ident, entry in found["claims"].items()}
-    return "\n".join(small.reliance_lines(look(runs), CLAIMS, replies(runs), words))
+    words.update(read or {})
+    return "\n".join(small.reliance_lines(look(runs, read=read, saved=saved), CLAIMS, replies(runs), words, saved or {}))
 
 
 def a_pass_can_wait(root):
@@ -434,8 +522,12 @@ def a_letter_can_be_corrected(root):
         kept = ask.pick_and_keep("What?", options, lambda question: asked.append(question) or next(given))
         expect(next(given, None) is None, "an answer is left")
         return kept, asked[-1]
-    kept, last = play(ask.ACTIONS, "c", " ")
+    kept, last = play(ask.ACTIONS, "c", "")
     expect(kept == "check-first" and "You chose: check-first" in last, last)
+    # A blank is not Enter. The sign that some terminals add to Enter is.
+    for blank in (" ", "\t", "  "):
+        expect(play(ask.YES_NO, "n", blank, "y", "")[0] is True, repr(blank))
+    expect(play(ask.YES_NO, "n", "\r")[0] is False, "Enter with a carriage return")
     kept, last = play(ask.ACTIONS, "x", "c", "z", "", " R ", "")
     expect(kept == "rely" and "You chose: rely" in last, last)
     kept, last = play(ask.YES_NO, "y", "x", "n", "")
@@ -605,7 +697,9 @@ def a_redo_replaces_the_marks(root):
     expect(small.redo(test, quiet, keeping(lambda question: "n" if "problem" in question else "c")) == 0, "the redo")
     type_statuses(test, world, [])
     words = small.words_of(test, test.statuses())
-    f = small.find(CLAIMS, small.load(test, test.redone(), words), words)
+    # After a grading by hand the grader's answers do not stand, so none is known about a lost slot.
+    expect(small.known(test, test.redone()) == {}, "a grader's answer stayed known")
+    f = small.find(CLAIMS, small.load(test, test.redone(), words), words, small.known(test, test.redone()))
     page = "\n".join(small.report(test))
     expect("The marks that differ" in page and "| unclear / " in page and "The grading was redone by hand." in page, page[:3000])
     expect("Run:** 2 of at most 2" in "\n".join(small.report(test, number=2)), "the second run")
@@ -637,6 +731,73 @@ def a_failed_grading_hides_no_reply(root):
     page = "\n".join(small.report(test, number=1))
     expect("| None of 24 | 1 of 24 | missed |" in page and f"| a-3 | {item.id} | {item.kind} | High |" in page, page)
     expect("**Correct that rule before any real use. Then repeat**" in page and "| Statuses | 12 | 12 | 0 | 1 |" in page, page)
+
+
+def a_saved_grading_stays_known(root):
+    """One of the two gradings of a reply fails twice. The report then says what the other one leaves possible."""
+    accurate = [item for item in ACCURATE if item.case == "b-1"] + [item for item in ACCURATE if item.case != "b-1"][:1]
+    for step, text, advice in (("B", "PROBLEMS", "Repeat"), ("A", "CLAIMS", "The maintainer decides before any real use. It never counts as a pass")):
+        runs = lead_of(8)
+        made_up.vary(runs, TESTED, accurate, reader_action="check-first")
+
+        class Failing(Host):
+            def answer(self, texts):
+                given = super().answer(texts)
+                hit = text in texts and f"slip b-1 {rules.PART_1.index(TESTED)} 1" in texts["OUTPUT"]
+                return {**given, text.lower(): [{"id": 99}]} if hit else given
+        place = Path(root) / step
+        place.mkdir()
+        world = World(place, runs)
+        world.hand_over()
+        expect("1 lost" in "\n".join(world.grade(Failing(runs), parallel=1)[1]), "no grading was lost")
+        test = small.Test(world.keys, world.out, world.freeze)
+        there = small.known(test, {})
+        # The names of the folders are chance, so this must hold in either order: the other grading is always done.
+        expect(Counter(test.states.values()) == {"sound": 47, "lost": 1}, Counter(test.states.values()))
+        expect(list(there) == [(TESTED, "b-1")] and all(("action" in one) == (step == "B") for one in there[TESTED, "b-1"].values()), there)
+        expect(small.known(test, {"by": "hand"}) == {}, "a grading by hand replaces the grader's")
+        answers = iter(grader_agrees(world, test))
+        expect(small.marks(test, quiet, keeping(lambda question: next(answers))) == 0, "the marks")
+        type_statuses(test, world, [])
+        page = "\n".join(small.report(test, number=1))
+        expect(f"**{advice}**" in page and f"| At most 3 of 24 | 5 of 24 | {5 if step == 'B' else 1} of 24 |" in page, page)
+
+
+def the_other_grading_is_always_done(root):
+    """When one grading of a reply is lost, the other one still starts, and no later step begins without it."""
+    runs = lead_of(8)
+    world = World(root, runs)
+    world.hand_over()
+    table = rules.read_json(world.out / rules.TABLES["arms"])
+    pair = [*table["slots"][0]["folders"].values()]
+    for gone, other in (pair, pair[::-1]):
+        done = {gone: [{"state": "failed"}] * 2, other: []}
+        expect(run_grades.Work(table, done, 2, 1, Counter()).next(set()) == other, "the other grading does not start")
+    expect(world.grade(Host(runs), parallel=6)[0] == 0, "the grading")
+    # Take one grading away and spoil the other, as if the work had stopped between them.
+    saved = world.keys / "grades"
+    for path in saved.glob(f"{pair[0]}.*"):
+        path.unlink()
+    for path in list(saved.glob(f"{pair[1]}.1.*")):
+        path.with_name(path.name.replace(".1.", ".2.", 1)).write_bytes(path.read_bytes())
+    for number in (1, 2):
+        record = rules.read_json(saved / f"{pair[1]}.{number}.json")
+        rules.write_json(saved / f"{pair[1]}.{number}.json", {**record, "state": "failed", "session": number})
+    refuses(lambda: small.Test(world.keys, world.out, world.freeze), "still open")
+    # The slot of the plain prompt keeps its saved answers in the same way.
+    for step, text in (("B", "PROBLEMS"), ("A", "CLAIMS")):
+        class Failing(Host):
+            def answer(self, texts):
+                given = super().answer(texts)
+                hit = text in texts and f"slip b-1 {rules.PART_1.index(PLAIN)} 1" in texts["OUTPUT"]
+                return {**given, text.lower(): [{"id": 99}]} if hit else given
+        place = Path(root) / f"lost-{step}"
+        place.mkdir()
+        world = World(place, runs)
+        world.hand_over()
+        world.grade(Failing(runs), parallel=6)
+        there = small.known(small.Test(world.keys, world.out, world.freeze), {})
+        expect(list(there) == [(PLAIN, "b-1")] and all(("action" in one) == (step == "B") for one in there[PLAIN, "b-1"].values()), there)
 
 
 def a_case_that_lost_both_replies(root):
@@ -791,6 +952,7 @@ CHECKS = {
     "scores: one strong word on a wrong claim decides": strong_words_need_no_vote,
     "scores: a lost slot never helps": a_lost_slot_never_helps,
     "scores: a loss alone goes to the maintainer": a_loss_alone_goes_to_the_maintainer,
+    "scores: what is known about a loss stays": what_is_known_about_a_loss_stays,
     "scores: one advice for a repeat": one_advice_for_a_repeat,
     "scores: a pass can wait for the maintainer": a_pass_can_wait,
     "scores: what is said beside a lead": what_is_said_beside_a_lead,
@@ -802,6 +964,8 @@ CHECKS = {
     "whole: from the records to the report": whole_test,
     "whole: a grading by hand replaces the marks": a_redo_replaces_the_marks,
     "whole: a failed grading hides no reply": a_failed_grading_hides_no_reply,
+    "whole: a saved grading stays known": a_saved_grading_stays_known,
+    "whole: the other grading is always done": the_other_grading_is_always_done,
     "whole: a case that lost both replies": a_case_that_lost_both_replies,
     "whole: two lost slots stop it": two_lost_slots_stop_it,
     "whole: the first steps know the plan": the_first_steps_know_the_plan,
