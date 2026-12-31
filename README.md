@@ -12,6 +12,8 @@ This is an early version, and nothing has been released. The plugin loads in Cla
 | `investigate` | It takes one claim and looks into it. With `--plan`, it writes how the claim could be settled and does not run the plan. | You type `/agent-confidence-and-evidence:investigate` and then the claim. Claude does not start this skill on its own. |
 | `annotate` | It writes a copy of a Markdown document with a mark beside each rated claim and the evidence at the end. It never edits the original. | You type `/agent-confidence-and-evidence:annotate` and then the file. Claude may also start it when you ask for confidence marks. For a text that stands only in the conversation, it saves only the marked copy, and it asks first if Claude started it. |
 
+[A worked example](docs/examples/README.md) shows what each skill returns for a one-page memo. [The status guide](docs/examples/status-guide.md) explains the eight statuses on one page.
+
 Keep the plugin's folders together. Every skill reads `references/confidence.md`, and `annotate` also reads parts of `check`. A skill that cannot find a page it needs says so and stops.
 
 `check` and `annotate` can use the web. Add `--no-web` to keep them to your files and the conversation. `investigate` accepts the same option.
