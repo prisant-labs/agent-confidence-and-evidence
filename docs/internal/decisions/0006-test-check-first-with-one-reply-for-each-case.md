@@ -33,7 +33,7 @@ Chosen option: "One reply for each case from `check` and from the plain prompt, 
 - A model still judges what a reader would do next, and the maintainer checks 15 of its marks.
 - The maintainer reads the status of each claim in the 12 replies of `check`. No script reads one. The page fixes which statuses count, and the script asks once more about each Confirmed and High.
 - If a lost slot alone explains a missed bar, the maintainer decides. It does not force a repeat, and it is never a pass. This was added on 2026-12-30, before the freeze.
-- If a case loses both replies, the 15 marks come from the other cases. Before, the check of the marks stopped there. This was changed on 2026-12-30, after the first freeze and before any case existed. The files were then frozen again.
+- If both slots of a case are lost, the 15 marks come from the other cases. Before, the check of the marks stopped there. This was changed on 2026-12-30, after the first freeze and before any case existed. The files were then frozen again.
 - The report begins with the wrong or unproven claims that a reader would rely on. If every bar passes, but `check` lets at least 2 more of them through than the plain prompt, the maintainer reads them before any real use. The bars alone would hide this, because a flag asks for the named problem too. The report also gives documents and code apart. Both were added on 2026-12-30, before the freeze, and no bar changed.
 
 ### Consequences

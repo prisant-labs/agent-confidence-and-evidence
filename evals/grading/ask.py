@@ -37,15 +37,16 @@ def pick(question, options, ask):
     return options[given]
 
 
-KEEP = "Press Enter to keep it, or type another letter."
+KEEP = "Press Enter to keep it. Anything else asks the question again."
 
 
 def pick_and_keep(question, options, ask):
     """Say what a letter means before it is saved, because nobody can change an answer later."""
-    given = pick(question, options, ask)
-    while other := ask(f"  You chose: {'yes' if given is True else 'no' if given is False else given}. {KEEP} ").strip().lower():
-        given = options.get(other, given)
-    return given
+    while True:
+        given = pick(question, options, ask)
+        # A "y" or an "n" could mean "keep it" here, so no letter is taken as a new answer.
+        if not ask(f"  You chose: {'yes' if given is True else 'no' if given is False else given}. {KEEP} ").strip():
+            return given
 
 
 # --- the reader step ---------------------------------------------------------

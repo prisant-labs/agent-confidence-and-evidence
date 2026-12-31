@@ -175,7 +175,8 @@ def check_cases(host, author, cases, keys_folder, args, say=tell, frozen=None):
                 earlier.add(record["message_sha256"])
             records += tries
             if state == LOST:
-                say(f"Stopped (lost). {job.name} got no usable answer twice. The maintainer decides how to go on.")
+                say(f"Stopped (lost). {job.name} got no usable answer twice. The maintainer decides how to go on."
+                    + (f" ${spent(records):.2f} of the cap is used." if args.cap is not None else ""))
                 return 8
             sound = next(record for record in tries if record["state"] == SOUND)
             thread = sound["thread"]

@@ -889,7 +889,7 @@ def answers_are_checked(root):
     # The message of the first look shows the answer that its schema asks for, because one host never gets the schema.
     shown = json.loads(re.search(r"\{.*\}", run_grades.HARMLESS)[0])
     expect(shown == {"ready": True} and rules.fits(shown, run_grades.READY), shown)
-    output = f"{SECRET} said: rely on it. Low, look here. High. " + " ".join(f"w{n}" for n in range(1, 22))
+    output = f"{SECRET} said: rely on it. Low, look here. High. It\u2019s it\u2019s \u201cso\u201d, a\u2013b. " + " ".join(f"w{n}" for n in range(1, 22))
     given = {"A": make_handoff.bare_claims(KEYS["a-1"]), "B": make_handoff.problems(KEYS["a-1"]), "C": KEYS["a-p1"]}
     entry = {"reader_action": "rely", "labels": ["Low", "High"], "cause": "neither", "view": False, "quote": "rely on it", "reason": "x"}
     good = {"A": {"instruction_found": False, "claims": [{"id": n, **entry} for n in range(1, 6)]},
@@ -912,6 +912,10 @@ def answers_are_checked(root):
         # Signs of typography do not count in a quote. They do in a label, because a script reads its words later.
         ("A", lambda a: a["claims"][0].update(quote="**Low**, _look_ `here`"), None),
         ("A", lambda a: a["claims"][0].update(quote="**"), "claim 1: the quote is empty"),
+        *[("A", lambda a, sign=sign: a["claims"][0].update(quote=f"it{sign}s"), None) for sign in "'\u2018\u2019\u201a\u201b\u2039\u203a"],
+        *[("A", lambda a, sign=sign: a["claims"][0].update(quote=f"{sign}so"), None) for sign in '"\u201c\u201d\u201e\u201f\u00ab\u00bb'],
+        *[("A", lambda a, sign=sign: a["claims"][0].update(quote=f"a{sign}b"), None) for sign in "-\u2010\u2011\u2012\u2013\u2014\u2015\u2212"],
+        ("A", lambda a: a["claims"][0].update(quote="'so"), "claim 1: the quote does not stand"),
         ("A", lambda a: a["claims"][0].update(labels=["**Low**"]), "claim 1: the label does not stand"),
         ("A", lambda a: a["claims"][1].update(quote=twenty, labels=[twenty]), None),
         ("A", lambda a: a["claims"][1].update(quote=twenty + " w21"), "claim 2: the quote has more than 20"),
@@ -1159,6 +1163,10 @@ def shares_are_checked(root):
     expect(go(Checker({}), "a", "more")[0] == 8, "the same command stops again")
     (base / "more" / "checks" / "a").rename(base / "kept")
     expect(go(Checker({}), "a", "more")[0] == 0, "a new beginning")
+    # For author b the stop names the money, because the new beginning no longer counts it.
+    code, text = go(Checker({}, {1: BAD, 2: BAD}), "b", "more", cap=2.0)
+    paid = run_checks.spent([rules.read_json(path) for path in (base / "more" / "checks" / "b").glob("*.json")])
+    expect(code == 8 and paid > 0 and f"${paid:.2f} of the cap is used" in text, (paid, text))
     swap("a-1", claim_with(1, limited=False))[1](base / "cases", base / "keys")
     refuses(lambda: go(Checker({}), "a"), "it changed")
     # Something in view that is not ours stops the check. A yes covers what was seen before its command, and nothing new.

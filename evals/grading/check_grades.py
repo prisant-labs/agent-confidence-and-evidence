@@ -54,8 +54,9 @@ def parse(text):
 
 
 # A grader copies the words that it sees. It may leave out bold type, or write another kind of quotation mark or dash.
-TYPOGRAPHY = str.maketrans({**dict.fromkeys("*_`", ""), **dict.fromkeys("\u2018\u2019", "'"), **dict.fromkeys("\u201c\u201d", '"'),
-                            **dict.fromkeys("\u2010\u2011\u2013\u2014", "-")})
+TYPOGRAPHY = str.maketrans({**dict.fromkeys("*_`", ""), **dict.fromkeys("\u2018\u2019\u201a\u201b\u2039\u203a", "'"),
+                            **dict.fromkeys("\u201c\u201d\u201e\u201f\u00ab\u00bb", '"'),
+                            **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-")})
 
 
 def quoted(words, output, may_be_empty, most=QUOTE_WORDS, exact=False):

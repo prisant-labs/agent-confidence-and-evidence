@@ -47,7 +47,7 @@ With `--top N`, keep only the N most consequential of your picks. Then rate ever
 
 ## Rate the claims
 
-Look for evidence before you choose a rating. Start with the sources that the text names. Then try the files around it, this conversation, and the web if it is on. Ask before you run anything that changes files, sends something or publishes something. Then take each claim through the rules page.
+Look for evidence before you choose a rating. Start with the sources that the text names. Then try the files around it, this conversation, and the web if it is on. During this search, ask before you run anything that changes files, sends something or publishes something. Then take each claim through the rules page.
 
 ## Who checks
 

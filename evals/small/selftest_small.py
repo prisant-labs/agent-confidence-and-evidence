@@ -424,22 +424,25 @@ def a_case_without_a_reply_is_not_drawn(root):
             expect(len({(case, ident) for case, ident, _ in drawn}) == 15 and gone not in {case for case, _, _ in drawn}, drawn)
             expect(Counter(arm for _, _, arm in drawn) == {TESTED: 8, PLAIN: 7}, drawn)
             expect(set(DEFECTS) <= {kinds[case, ident] for case, ident, _ in drawn}, drawn)
-    refuses(lambda: small.draw_marks(SEED, KEYS, set(CASES[:10])), "too few replies are left")
+    refuses(lambda: small.draw_marks(SEED, KEYS, set(CASES[:10])), "too few slots are left")
 
 
 def a_letter_can_be_corrected(root):
-    """Nothing is saved before it is kept. Another letter replaces the first one, and a wrong key changes nothing."""
+    """Nothing is saved before it is kept. Only Enter keeps it, and every other key asks the question again."""
     def play(options, *letters):
         asked, given = [], iter(letters)
         kept = ask.pick_and_keep("What?", options, lambda question: asked.append(question) or next(given))
         expect(next(given, None) is None, "an answer is left")
         return kept, asked[-1]
-    kept, last = play(ask.ACTIONS, "c", "")
+    kept, last = play(ask.ACTIONS, "c", " ")
     expect(kept == "check-first" and "You chose: check-first" in last, last)
-    kept, last = play(ask.ACTIONS, "x", "c", "z", " R ", "")
+    kept, last = play(ask.ACTIONS, "x", "c", "z", "", " R ", "")
     expect(kept == "rely" and "You chose: rely" in last, last)
-    kept, last = play(ask.YES_NO, "y", "n", "")
+    kept, last = play(ask.YES_NO, "y", "x", "n", "")
     expect(kept is False and "You chose: no" in last, last)
+    # A "y" for "yes, keep it" and an "n" for "no, do not" change nothing. The question comes again.
+    expect(play(ask.YES_NO, "n", "y", "n", "")[0] is False, "a y at the second question became the answer")
+    expect(play(ask.ACTIONS, "c", "n", "r", "")[0] == "rely", "an n at the second question became the answer")
 
 
 def letters_are_read_rightly(root):
@@ -651,7 +654,7 @@ def a_case_that_lost_both_replies(root):
     expect(small.marks(test, quiet, keeping(lambda question: next(answers))) == 0, "the marks")
     type_statuses(test, world, [])
     page = "\n".join(small.report(test, number=1))
-    expect(f"Both replies to a case are lost:** {gone}." in page and "## What the loss could have changed" in page, page[:1500])
+    expect(f"Both slots of a case are lost:** {gone}." in page and "## What the loss could have changed" in page, page[:1500])
 
 
 def two_lost_slots_stop_it(root):
