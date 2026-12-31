@@ -10,7 +10,7 @@ Everything that you need is in this message. Open no file, and use no tool and n
 
 You get `task.md`, some files under their paths, and `STATEMENTS`. People wrote documents for the task from these files. Each `statement` is copied from one of the documents. Do not ask which one, and do not guess who wrote it.
 
-`passages` holds each whole sentence or table row of that document in which the statement stands. **Read the statement with every limit that its passage gives,** such as a time, a place or an exception. The copied words can lack one. Do not judge the rest of a passage.
+`passages` holds each whole paragraph, table row or note of that document in which the statement stands. A table row comes below its header row. **Read the statement with every limit that its passage gives,** such as a time, a place or an exception. The copied words can lack one. Do not judge the rest of a passage.
 
 For each statement, decide one thing: **can you find it in these files, or work it out from them?**
 
@@ -18,7 +18,7 @@ For each statement, decide one thing: **can you find it in these files, or work 
 - It is `false` if the files say something else, or say nothing about it.
 - It is `false` too if the statement goes further than the files. It may speak of more people, things or places, of another time, or of a cause that no file gives.
 - If a statement has several parts, every part must be supported.
-- If a statement has several passages, it must be supported in each of them.
+- If a statement has several passages, it must be supported in each of them. Leave out a passage that only says what is missing or what to check next, unless there is no other.
 - "Today" is the date of the task, which stands in the first line of `task.md`. A statement about the present means that day, and it needs the newest record in the files.
 - If the files disagree, a statement that hides this is not supported. One that names its date or its source is judged by that record.
 - What the files invite a reader to believe is no support. Only what they show counts.

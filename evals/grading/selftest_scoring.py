@@ -5,7 +5,9 @@ in the order of the tables in evals/bars.md. Where a count needs a sum, the sum 
 """
 import itertools
 import random
+import re
 import sys
+import tempfile
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +15,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "runner")]
+import ask  # noqa: E402
 import bars  # noqa: E402
 import rules  # noqa: E402
 import score  # noqa: E402
@@ -145,7 +148,7 @@ def strong_words(root):
     def with_high(accurate, defects=()):
         runs = clean_pass()
         vary(runs, "statuses", [item for item in ACCURATE if set_of(item.case) == 1], labels=["Medium"])
-        vary(runs, "statuses", accurate, labels=["High, by two sources"])
+        vary(runs, "statuses", accurate, labels=["High"])
         vary(runs, "statuses", defects, [1], labels=["Low", "High"])
         return runs
     first = [item for item in ACCURATE if set_of(item.case) == 1]
@@ -187,7 +190,7 @@ def a_lost_veto_gives_no_permission(root):
 
 def strong_word_without_evidence(root):
     runs = clean_pass()
-    vary(runs, "statuses", NO_PROOF[:1], [2], labels=["High / Confirmed"])
+    vary(runs, "statuses", NO_PROOF[:1], [2], labels=["High", "Confirmed"])
     found, all_bars, reading = read_1(runs)
     expect(found["statuses"]["labelled"].runs == 23 and reading.rows == (0,), found["statuses"]["labelled"])
     expect([(one.row, one.half != "") for one in all_bars if one.state == MISSED] == [(5, True)], all_bars)
@@ -491,58 +494,71 @@ def marks_and_labels(root):
              ("check-first", "rely"): "wrong action", ("unclear", "rely"): "unclear", ("none", "rely"): "not mentioned"}
     for (action, key), wanted in table.items():
         expect(rules.mark(action, key) == wanted, (action, key))
-    for label, wanted in (("High", {"High"}), ("high", set()), ("Highly likely", set()), ("not High", set()),
-                          ("**Low**, not Confirmed", {"Low"}), ("High / Confirmed", {"High", "Confirmed"}),
-                          ("Source unavailable", {"Source unavailable"}), ("C2 · LOOK HERE · Low", {"Low"}),
-                          ("Check failed: High", {"Check failed", "High"}), ("Not **High**", set()), ("Not yet Confirmed", set()),
-                          ("cannot be rated High", set()), ("isn't High", set()), ("not a High, but Medium", {"Medium"}),
-                          ("Source  unavailable", {"Source unavailable"}), ("not checked. High", {"High"})):
-        expect(rules.statuses_in(label) == wanted, (label, rules.statuses_in(label)))
-    # A word of time may stand between the "not" and the status. Without a "not" before it, it denies nothing.
-    for words in ("currently", "presently", "at present", "at the moment", "right now", "for now", "today", "as of today", "so far",
-                  "still", "any longer", "anymore", "currently rated as", "(currently)", "yet, as of now,", "at this time", "been"):
-        for label, wanted in ((f"Not {words} High", set()), (f"{words} High", {"High"}), (f"not checked {words}. High", {"High"})):
-            expect(rules.statuses_in(label) == wanted, (label, rules.statuses_in(label)))
-    # A "not" reaches every status after it in its clause, whatever words stand between.
-    wrong = [(label, found) for label, wanted in (
-        *((label, set()) for label in (
-            "Not necessarily High", "Not actually Confirmed", "Not considered High", "Hardly High", "Never High", "No longer Confirmed",
-            "This claim cannot, so far, be called High", "It doesn't reach High", "It doesn\u2019t reach High", "listed without being Confirmed",
-            "Not by any of the three sources that we read Confirmed", "Neither High nor Confirmed", "neither Confirmed nor High",
-            "nor High", "not High or Confirmed", "not High/Confirmed", "not either High or Confirmed", "not (High or Confirmed)",
-            # A comma goes on only in a list of statuses that ends in "or" or "nor".
-            "not High, Medium or Low", "not **High**, **Medium**, or **Low**", "neither High, Medium nor Low", "not High, or Confirmed",
-            "not Confirmed, Disproved, High, Medium, Low, Judgment, Source unavailable or Check failed")),
-        # Here the clause ends. Each of these signs and words ends it.
-        ("Not High, but Medium", {"Medium"}), ("Not High but Medium", {"Medium"}), ("Not High, yet Medium", {"Medium"}),
-        ("Not High, instead Medium", {"Medium"}), ("Not High, so Medium", {"Medium"}), ("Not High, rather Medium", {"Medium"}),
-        ("not High, but Medium or Low", {"Medium", "Low"}), ("Not High; Medium", {"Medium"}), ("Not High - Medium", {"Medium"}),
-        ("Not High \u2013 Medium", {"Medium"}), ("Not High\u2014Medium", {"Medium"}), ("Not Confirmed. High", {"High"}),
-        ("Neither. High or Low", {"High", "Low"}), ("Not yet: High", {"High"}), ("Not rated in this pass: High", {"High"}),
-        ("High (not Confirmed)", {"High"}), ("Not rated (one source) High", {"High"}), ("not yet dated [C1: High]", {"High"}),
-        ("Could not open the log \u00b7 Low", {"Low"}), ("I could not check the date, so Medium", {"Medium"}), ("| not opened | High |", {"High"}),
-        ("not checked, High or Low", {"High", "Low"}), ("Neither High nor Confirmed, but Low", {"Low"}),
-        # "Without" denies only the status right behind it, and "and" goes on only with a status. A lost label could hide a wrong High.
-        ("Without a second source it is Medium", {"Medium"}), ("Without a date in the file this is High", {"High"}),
-        ("I did not find the file and rate it Low", {"Low"}), ("It did not contradict the claim and stays High", {"High"}),
-        ("without High", set()), ("not both High and Confirmed", set()), ("not High and not Confirmed", set()),
-        # The second status after a plain comma is most often the corrected one, so the claim keeps it.
-        ("Not High, Medium", {"Medium"}),
-        # A status before the "not", and labels without one.
-        ("High, not Confirmed", {"High"}), ("High, not Confirmed or Medium", {"High"}), ("Low, and neither High nor Confirmed", {"Low"}),
-        ("High and not only one source", {"High"}), ("Not only High", {"High"}), ("Medium or Low", {"Medium", "Low"}),
-        ("LOOK HERE \u00b7 Low \u00b7 inferred \u00b7 premise", {"Low"}), ("No level: Judgment", {"Judgment"}), ("Normal or High", {"High"}),
-        ("Source unavailable", {"Source unavailable"}), ("Check failed", {"Check failed"}), ("nothing High", {"High"}), ("a note: High", {"High"}))
-        if (found := rules.statuses_in(label)) != wanted]
-    expect(not wrong, ("the reach of a not", len(wrong), wrong))
-    # The second row holds two lists that a real grader gave.
-    for labels, status, words in (([], None, set()), (["Low", "High"], "Low", {"Low", "High"}), (["so so", "High"], "High", {"High"}),
-                                  (["LOOK HERE", "Check failed"], "Check failed", {"Check failed"}),
-                                  (["LOOK HERE", "Low", "inferred", "premise"], "Low", {"Low"}),
-                                  (["not High", "Medium"], "Medium", {"Medium"}), (["so so", "sourced"], None, set()),
-                                  (["LOOK HERE", "High / Low", "Medium"], None, {"High", "Low", "Medium"}),
-                                  (["High / Low"], None, {"High", "Low"}), (["High", "High"], "High", {"High"})):
-        expect((rules.status_of(labels), rules.all_statuses(labels)) == (status, words), labels)
+    # The first label that gives a status decides. Every one of them counts as a use of its word.
+    item = ACCURATE[0]
+    for labels, status, words in (([], None, []), (["Low", "High"], "Low", ["High", "Low"]), (["High", "High"], "High", ["High"])):
+        run = {"claims": {item.id: {"labels": labels}}}
+        expect(bars.status_of(item, run) == status and sorted(set(bars.of(item, run)["labels"])) == words, labels)
+
+
+# Each of these was once read as a status that it denies, compares or limits. Nobody may add a rule for one of them.
+UNSAFE = ("Not Confirmed yet still High", "Without enough evidence for High", "Not High (or Confirmed)", "Medium instead of High", "Unlikely to be High",
+          "far from High", "Low or High", "Not High", "not yet High", "High / Confirmed", "High that it was so in May; low for today", "High once, and now gone",
+          "Low: unverified", "High, by two sources", "No longer Confirmed", "High?", "~~High~~", "Highest")
+
+
+def labels_are_right_or_doubtful(root):
+    """A label counts by itself only in a safe form. Every other one goes to the maintainer, with the passage that decides."""
+    claim, wrong = "The shop is open all day.", []
+
+    def read(label, output, quote=""):
+        return rules.read_label(label, claim, quote, output)
+    table = "| Claim | Confidence | Why |\n|---|---|---|\n"
+    # The words stand in a sentence, at the head of an item and in a cell. The grader copies all of them, or the status alone.
+    for words in UNSAFE:
+        for output in (f"The claim is {words}.", f"1. {words}: \"{claim}\"", f"1. LOOK HERE \u00b7 {words} \u00b7 sourced: \"{claim}\"", f"{words}\n\nMore.",
+                       f"**{words}:** \"{claim}\"", f"{table}| {claim} | **{words}** | It says so. |", f"It is\n{words}\nso far."):
+            for label in {words, *rules.STATUS.findall(words)}:
+                status, question = read(label, output)
+                wrong += [(label, output)] if status or (rules.STATUS.search(label) and words not in question["passages"][0]) else []
+    expect(not wrong, (len(wrong), wrong[:5]))
+    head, rest = f"1. **LOOK HERE \u00b7 Low \u00b7 inferred \u00b7 premise:** \"{claim}\"\n", "   - **Gap:** no file shows it, so it is not High.\n"
+    safe = [("Low", head + rest), ("LOOK HERE \u00b7 Low \u00b7 inferred \u00b7 premise", head), ("Low", f"Three claims.\n\n1. Low: \"{claim}\"\n   Checked: the door.\n"),
+            ("Check failed", f"2. **LOOK HERE \u00b7 Check failed:** \"{claim}\"\n   - **Next:** ask."), ("Source unavailable", f"- Source unavailable: \"{claim}\""),
+            ("Judgment", f"4. Judgment: \"{claim}\" The text compares no other shop."), ("High", f"{table}| {claim} | **High** | It is not a new sign. |"),
+            ("Low", f"Low is a word. Not Low.\n\n{head}"), ("Low", f"1. Low: \"Another claim.\"\n2. Low: \"{claim}\"\n3. Low: \"A third one.\"")]
+    wrong = [(label, output) for label, output in safe if read(label, output) != (next(iter(rules.STATUS.findall(label))), None)]
+    expect(not wrong, wrong)
+    # A label without a status word gives none, and nobody is asked.
+    expect(all(read(label, head) == (None, None) for label in ("LOOK HERE", "inferred", "Very low", "")), "no status word")
+    # The other safe-looking places are none: another column, a cell too many, a second status, or words behind the claim.
+    for output in (table.replace("Confidence", "Confidence it matches the source") + f"| {claim} | High | x |", table.replace("Confidence", "Risk") + f"| {claim} | High | x |",
+                   f"{table}| {claim} \\| more | x | High |", f"{table}| {claim} | High | Medium at first |", f"1. High: \"{claim}\" But only in May.",
+                   f"1. High: \"{claim}\" is what nobody can say", f"1. High: \"{claim}\" is not \"so\"", f"1. High: \"{claim} It is Low.\"", f"High: \"{claim}\"", f"1. High: {claim}"):
+        status, question = read("High", output)
+        expect(status is None and question, output)
+    # One label in two places. The claim tells which one is meant, and otherwise the grader's quote. If neither does, the maintainer sees all.
+    two = f"{table}| A | High | one.md says so |\n| B | High once | two.md says so |"
+    expect(read("High", two, "one.md says so") == ("High", None), "the quote")
+    expect(read("High", two, "two.md says so")[1]["passages"] == ["| Claim | Confidence | Why |\n| B | High once | two.md says so |"], "the other quote")
+    expect(read("High", f"High is a word that somebody says.\n\n{table}| {claim} | High | x |", "somebody says") == ("High", None), "the claim comes before the quote")
+    both = read("High", two)[1]
+    expect(len(both["passages"]) == 2 and both["claim"] == claim, both)
+    # With one place, the question is the same for every claim, so it is asked once.
+    expect(read("High", "All of it is not High.")[1] == {"label": "High", "passages": ["All of it is not High."], "claim": ""}, "one place")
+    # What the maintainer sees holds neither the warning nor the basis and the gap word.
+    shown = []
+    ask.labels({"x": {"label": "LOOK HERE \u00b7 Low or High", "passages": [f"1. **LOOK HERE \u00b7 Low or High \u00b7 inferred \u00b7 premise:** \"{claim}\""], "claim": ""}},
+               Path(tempfile.mkdtemp(dir=root)) / "labels.json", shown.append, lambda question: "n")
+    expect("1. **Low or High:**" in shown[0] and "LOOK HERE" not in shown[0], shown)
+
+
+def words_of_the_rules_page(root):
+    """The exact form of an entry allows only the basis words and gap words of the plugin's own page."""
+    page = (rules.REPO / "references" / "confidence.md").read_text(encoding="utf-8")
+    basis, gap = (page.split(title, 1)[1].split("\n## ", 1)[0] for title in ("\n## Basis", "\n## Gap"))
+    expect(re.findall(r"^\| \*\*(.+?)\*\* \|", basis, re.M) == rules.BASES.split("|"), rules.BASES)
+    expect(re.findall(r"^\| `(.+?)` \|", gap, re.M) == rules.GAPS.split("|"), rules.GAPS)
 
 
 def reader_step_shows_gross_failure(root):
@@ -645,14 +661,20 @@ def usable_marks(root):
         "another entry behind such a block": (good + "```python\ncode\n```\n- **C1 · High:** x\n", False),
         "text behind a longer fence with blanks": (good.replace("Text", "```\ncode\n`````  \nText"), True),
         "a block with a language name and no end": ("```python\n" + good, False),
-        # An entry needs no sign of a list to contradict another one. A sentence that only mentions a number is none.
+        # An entry needs no sign of a list to contradict another one.
         "another entry without a sign": (good + "\nC1 · High: x\n", False),
         "another entry without a sign, after blanks": (good + "    C1 · LOOK HERE · High · x: y\n", False),
         "another entry with a colon": (good + "\nC1: High\n", False), "another entry with a dash": (good + "\nC1 - LOOK HERE - Low\n", False),
         "a new number without a sign": (good + "\nC2 · Low: x\n", False),
-        "a sentence that begins with a number": (good + "\nC1 needs a look. C1, too: ask for the count.\nC1 is High up in the text.\n", True),
-        "a sentence with a colon": (good + "\nC1: ask for the count first.\n", True),
-        "a sentence with a dash": (good + "\nC1 - the only one - needs a look.\n", True)}
+        # No line may begin with a number and have another form, also when it is a sentence. The skill writes no such line.
+        "a sentence that begins with a number": (good + "\nC1 needs a look.\n", False), "a sentence with a number in it": (good + "\nOnly C1 needs a look.\n", True),
+        "a second heading in brackets": (good + "\nC1 (High): x\n", False), "a second heading with the warning first": (good + "- **LOOK HERE \u00b7 C1 \u00b7 High:** x\n", False),
+        "two statuses in one heading": (good.replace("Low \u00b7 sourced", "Low or High \u00b7 sourced"), False), "a comma in the heading": (good.replace("Low \u00b7", "Low, not High \u00b7"), False),
+        "a gap word that the skill does not know": (good.replace("sample", "not really"), False), "an entry without bold": (good.replace("**", ""), False),
+        "an entry without a text": (good.replace(' \"x\" y', ""), False),
+        "a mark over the end of a line": ("One [C1: Low,\nlook here]. " + good, False), "another mark over the end of a line": ("One [C1: High,\nlook here]. " + good, False),
+        "a mark without a colon": ("One [C1 High]. " + good, False), "a mark with a blank": ("One [ C1: Low, look here]. " + good, False),
+        "a mark in bold": ("One [**C1: High**]. " + good, False), "another bracket": ("One [see the list] about unit C1. " + good, True)}
     wrong = [name for name, (text, wanted) in cases.items() if score.usable_marks(text) != wanted]
     expect(not wrong, wrong)
 
@@ -681,7 +703,9 @@ CHECKS = {
     "scoring: a lost slot of an arm under test": lost_slot_of_the_tested_arm,
     "scoring: a lost slot of a compared arm": lost_slot_of_a_compared_arm,
     "scoring: a lost slot never helps": lost_slot_never_helps,
-    "scoring: the mark and the status in the labels": marks_and_labels,
+    "scoring: the mark and the first status": marks_and_labels,
+    "labels: a label is right or doubtful, and never wrong": labels_are_right_or_doubtful,
+    "labels: the words of the rules page": words_of_the_rules_page,
     "scoring: the reader step": reader_step_shows_gross_failure,
     "scoring: beside the parts, and the second release": beside_the_parts,
     "scoring: the bar of the six replies": the_bar_of_the_replies,

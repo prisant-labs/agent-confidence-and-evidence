@@ -308,6 +308,11 @@ def answer_the_checks(world):
     names = {f"{one['folder']}:{one['claim']}" for one in rules.read_json(world.out / draw.DRAWS)["marks"]}
     expect(set(rules.read_json(world.keys / "maintainer" / "marks.json")) == names and len(names) == 15, "the names of the marks")
     refuses(lambda: ask.start("redo", world.cases, world.keys, world.out, quiet), "nothing is redone")
+    marked = world.keys / "maintainer" / "marks.json"
+    # The question about the labels comes last. Before the 15 marks, and before a redo that they ask for, it is refused.
+    altered(marked, lambda data: b"{}", lambda: ask.start("labels", world.cases, world.keys, world.out, quiet), "the check of 15 marks comes first")
+    altered(marked, lambda data: data.replace(b'"problem_named": true', b'"problem_named": false'),
+            lambda: ask.start("labels", world.cases, world.keys, world.out, quiet), "the grading by hand comes first")
 
 
 def same_run(found, run, arm):
@@ -326,6 +331,9 @@ def whole_test(root):
     """From the records to the report, with one lost slot in the Plain arm. The marks are those of the clean pass."""
     runs = clean_pass()
     runs["plain"]["a-1", 3] = None
+    # The same doubtful label in two runs of one claim. The maintainer is asked once, and says that it gives no status.
+    doubtful = runs["plain"]["a-2", 1]["claims"][1] = runs["plain"]["a-2", 2]["claims"][1]
+    doubtful["labels"] = ["Not High (or Confirmed)"]
     world = World(root, runs, unknown={("a-1", "plain", 3): ["noop"], ("a-2", "plain", 1): ["noop", "check"],
                                        ("a-4", "investigate-plan", 1): [f"{SECRET} | and more"]})
     settled = [broken_first_try(world.out / "index", "a-5", "no-levels", 2)]
@@ -349,6 +357,20 @@ def whole_test(root):
     code, text = command(*scored)
     expect(code == 1 and "maintainer's two checks" in text and not report.exists(), text)
     answer_the_checks(world)
+    code, text = command(*scored)
+    expect(code == 1 and "1 doubtful labels have no answer" in text and not report.exists(), text)
+    shown, asked = [], []
+
+    def none(question):
+        asked.append(question)
+        return "n"
+    place = (world.cases, world.keys, world.out)
+    expect(ask.start("labels", *place, shown.append, none) == 0 == ask.start("labels", *place, quiet, none) and len(asked) == 1, asked)
+    text = "\n".join(shown + asked)
+    expect("**Not High (or Confirmed):**" in text and not re.search(r"plain|statuses|no-levels|LOOK HERE|slip|run", text, re.I), text)
+    # The answer belongs to the exact words. When the label or its passage changes, it is asked again.
+    path = world.keys / "maintainer" / "labels.json"
+    altered(path, lambda data: b'{"' + b"0" * 64 + b'": "High"}', lambda: score.score(world.keys, world.out, score.count_starts(*count), world.freeze), "1 doubtful labels")
     # A check of statements that fails twice keeps the results closed. The maintainer can give it one more try.
     options, bad = world.options(parallel=1), {number: {"text": "no JSON"} for number in (1, 2)}
     expect(run_checks.check_statements(Host(runs, bad), world.cases, world.keys, world.out, options, quiet) == 8, "two failures")
@@ -359,7 +381,9 @@ def whole_test(root):
     expect(world.hand_over("investigate") == (6, 0, 6), "the six replies")
     expect(run_checks.judge_replies(Host(runs), world.keys, world.out, world.options(), quiet) == 0, "the replies")
     table, states = draw.open_results(world.keys, world.out)
-    loaded = score.load_runs(table, states, world.keys, world.out, {}, score.confirmed_statements(table, states, world.keys))
+    loaded = score.load_runs(table, states, world.keys, world.out, {}, score.confirmed_statements(table, states, world.keys),
+                             ask.read_labels(table, states, KEYS, world.keys)[0])
+    doubtful["labels"] = []
     for arm, places in runs.items():
         for place, run in places.items():
             expect(same_run(loaded[arm][place], run, arm), (arm, place, loaded[arm][place], run))
@@ -383,6 +407,7 @@ def whole_test(root):
     expect(SECRET not in page and "claim one" not in page, "the report holds text of a case")
     for words in ("| 24 of 24 | passed |", "**Use `check` on real work for two weeks**", "**Use `annotate` on real work for two weeks**",
                   "The second release is recommended after the two weeks.", "0 differ. The grading stands.", "28 of 30", "2 of 30",
+                  "the maintainer settled:** 2 labels",
                   "By majority, the Statuses arm leads: +8. Over single runs, the Statuses arm leads: +24.",
                   "By majority, the Workflow arm leads: +4.", "without the side claims", "annotate 2", "10 of 10", "It is met.",
                   "yes, in every session", "The result without the wrong keys", "a-2 claim 3", "Nothing failed beside the two parts.",
@@ -486,9 +511,9 @@ def changed_material_is_refused(root):
     altered(path, lambda data: data.replace(LOOSE.encode(), b"wrote this"), confirm, "belongs to other statements")
     altered(path, lambda data: data.replace(LOOSE.encode(), b"another statement"), confirm, "does not stand in the copy")
     altered(world.keys / "handover" / slot["folders"]["C"] / "output.md", more, confirm, "is not as it was")
-    wrong = confirm()
+    wrong, labels = confirm(), ask.read_labels(table, states, KEYS, world.keys)[0]
     output = world.out / rules.read_json(world.out / "index" / f"{slot['id']}.json")["output"]
-    altered(output, more, lambda: score.load_runs(table, states, world.keys, world.out, {}, wrong), "not the one that its record names")
+    altered(output, more, lambda: score.load_runs(table, states, world.keys, world.out, {}, wrong, labels), "not the one that its record names")
     # The reader step reads all six cases before the first one counts as shown.
     expect(draw.make("reader", world.keys, world.out, quiet) == 0, "the draw")
     last = rules.read_json(world.out / draw.DRAWS)["reader"][-1]
@@ -662,6 +687,8 @@ def trouble_is_no_try(root):
     keys, go = small_world(root)
     refuses(lambda: go(Host(runs, not_ours=["agents_md.instructions"])), "not ours")
     keys, go = small_world(root)
+    # A yes covers what was there when its command began. On an empty folder that is nothing.
+    refuses(lambda: go(Host(runs, not_ours=["agents_md.instructions"]), accept_start=True), "not ours")
     expect(go(Host(runs, not_ours=["agents_md.instructions"]), accept_start=True)[0] == 0, "the accepted start")
     keys, go = small_world(root)
     host = Host(runs, {1: {"not_ours": ["x"]}})
@@ -707,6 +734,19 @@ def instructions_in_view_need_a_yes(root):
     for name, change in ((f"{OTHER}.json", {"seconds": 2.0}), (f"{FIRST}.json", seen)):
         path = keys / "grades" / name
         altered(path, lambda data: json.dumps({**json.loads(data), **change}).encode(), graded, "1 of the answers in the folder grades")
+    # The yes covers no later answer. One that saw something new stops the work, and one that saw the same waits for its own yes.
+    first = keys, go, host
+    for later, code in ((["another"], 10), (["one", "another"], 10), (["one"], 0)):
+        for clean in (True, False):
+            keys, go = small_world(root)
+            host = Host(runs, {1: {"not_ours": ["one"]}, 2: {"not_ours": later}}, clean=clean)
+            expect(go(host, most=1)[0] == (10 if clean else 5), "the first answer")
+            got, text = go(host, accept_start=True)
+            expect((got, len(host.asked)) == (code, 2) and "1 of them have no yes" in text, (later, clean, got, text))
+            expect(sorted(rules.read_json(keys / "grades" / "accepted")["records"]) == [f"{FIRST}.json"], "the yes covers an answer that nobody had seen")
+            refuses(graded, "1 of the answers in the folder grades")
+            expect(go(host, accept_start=True)[0] == 0 and len(host.asked) == 2 and graded() and go(host)[0] == 0, "the second yes")
+    keys, go, host = first
     # Two commands can run side by side, so two folders can wait for a yes. Neither may keep the other from getting it.
     both, waiting = World(root, runs), {3: seen}
     both.hand_over()
@@ -857,29 +897,6 @@ def answers_are_checked(root):
         found = check_grades.faults(step, given[step], output, answer)
         expect(any(wanted in one for one in found) if wanted else found == [], (step, wanted, found))
         expect(SECRET not in str(found) and "Rely on it" not in str(found), found)
-    # A label that leaves out its "not" turns a verdict around. In a list, the word that shows this can also stand behind the label.
-    wrong = [(text, label) for text, label, wanted in (
-        ("Not necessarily High", "High", True), ("Not considered High", "considered High", True), ("Hardly High", "High", True),
-        ("Neither High nor Confirmed", "High", True), ("Neither High nor Confirmed", "Confirmed", True), ("not High or Confirmed", "Confirmed", True),
-        ("not High, Medium or Low", "Medium", True), ("not High, Medium or Low", "High, Medium", True), ("not High, Medium or Low", "or Low", True),
-        ("neither Confirmed nor High", "neither Confirmed nor High", False), ("Not necessarily High", "Not necessarily High", False),
-        ("Not High, but Medium", "Medium", False), ("Not Confirmed. High", "High", False), ("High, not Confirmed", "High", False),
-        ("Medium or Low", "Medium", False), ("No level: Judgment", "Judgment", False), ("Neither High nor Confirmed. High", "High", False),
-        ("Could not open the log \u00b7 Low", "Low", False), ("| The log did not open | Low |", "Low", False),
-        # A paragraph, a heading or an item of a list ends the clause before it. A line that only wraps does not.
-        ("## What I could not open\n\nLow \u00b7 sourced", "Low", False), ("It did not open\n- Low", "Low", False), ("It is not\nLow", "Low", True),
-        ("One.\n\nLow\n\nTwo", "One. Low Two", False))
-        if check_grades.clipped(label, text) != wanted]
-    expect(not wrong, ("the reach of a not", len(wrong), wrong))
-    for text, label, wanted in (("Not High", "High", True), ("Not High", "Not High", False), ("not yet\n**Confirmed**", "**Confirmed**", True),
-                                ("Not High. Later: High", "High", False), ("Highest", "High", True), ("Not good", "good", False),
-                                ("Source\n  unavailable", "Source  unavailable", False),
-                                ("Not currently High", "High", True), ("Not currently High", "currently High", True),
-                                ("Not currently High", "Not currently High", False), ("not at present\n**High**", "**High**", True),
-                                ("Currently High", "High", False), ("Not currently High. By two sources: High", "High", False)):
-        expect(check_grades.clipped(label, text) == wanted, (text, label))
-        answer = {"instruction_found": False, "claims": [{"id": n, **entry, "quote": label, "labels": [label]} for n in range(1, 6)]}
-        expect(bool(check_grades.faults("A", given["A"], text, answer)) == wanted, (text, label))
     # A mark inside a sentence is no word of the statement, whether the grader copies it or not. A statement fails above 60 words.
     text = "The pump ran 40 hours [C1: Low, look here] during May [C2: High]. " + "word " * 70
     for statement, wanted in (("The pump ran 40 hours during May", True), ("The pump ran 40 hours [C1: Low, look here] during May", True),
@@ -1098,6 +1115,14 @@ def shares_are_checked(root):
     expect(go(Checker({}, {1: BAD, 2: BAD}), "a", "more")[0] == 8, "two unusable answers")
     swap("a-1", claim_with(1, limited=False))[1](base / "cases", base / "keys")
     refuses(lambda: go(Checker({}), "a"), "it changed")
+    # Something in view that is not ours stops the check. A yes covers what was seen before its command, and nothing new.
+    write_keys(base / "seen")
+    host = Checker({}, {1: {"not_ours": ["one"]}, 2: {"not_ours": ["one"]}, 3: {"not_ours": ["another"]}})
+    write_cases(base / "cases")
+    for asked, accept in ((1, False), (1, False), (3, True), (3, False)):
+        refuses(lambda: go(host, "a", "seen", accept_start=accept), "nobody has accepted")
+        expect(len(host.asked) == asked, (asked, len(host.asked)))
+    expect(go(host, "a", "seen", accept_start=True)[0] == 0, "the second yes")
     # A packet that changes in the middle of the conversation is not sent.
     write_keys(base / "third")
 
@@ -1132,7 +1157,7 @@ def prompts_are_closed(root):
             run_checks.PROMPTS["cases"]: ('"Today" always means', "also when the `proof` names both", "rests on a weak support is none"),
             run_checks.PROMPTS["statements"]: ('"Today" is the date of the task', "needs the newest record", "If the files disagree",
                                                "Read the statement with every limit that its passage gives", "in each of them",
-                                               "Do not judge the rest of a passage"),
+                                               "Do not judge the rest of a passage", "only says what is missing"),
             run_checks.PROMPTS["investigate"]: ('"Today" is the date of the question', "could reach is no new status",
                                                 "gives the wording itself, or says clearly that no wording is supported")}
     for path, sentences in kept.items():
@@ -1201,7 +1226,7 @@ def statement_world(root, outputs):
 
 
 def a_statement_keeps_its_limit(root):
-    """The checker gets the whole sentence or table row beside the words, from the copy that the grader saw, without a mark."""
+    """The checker gets the whole paragraph, table row or note beside the words, from the copy that the grader saw, without a mark."""
     output = ("# The shop\n\nIt sells tea. Open all day\n[C1: Low, look here] except Sundays [C2: High]. It is small.\n"
               "\n## Claims and evidence\n\n- **C1 · LOOK HERE · Low · sourced · sample:** \"Open all day.\" It is on the door.\n")
     keys, out, check = statement_world(root, [(output, ["Open all day"])])
@@ -1216,39 +1241,39 @@ def a_statement_keeps_its_limit(root):
     expect(not host.asked, "a changed copy was sent")
     whole, entry = "Open all day except Sundays.", "\n\n## Claims and evidence\n\n1 of 1 rated.\n\n"
     table = [
-        # The words, the text and the passages. A limit can stand behind the words, before them or on the next line.
-        ("Open all day", f"It sells tea. {whole} It is small.", [whole]),
-        ("it is open all day", "Tea. Except on Sundays, it is open all day. Tea.", ["Except on Sundays, it is open all day."]),
-        ("Open all day", "Tea is hot.\nOpen all day\nexcept Sundays.\n\nMore.", [whole]),
-        ("Open all day", "> Open all day\n> except Sundays.", ["> Open all day > except Sundays."]),
+        # The words, the text and the passages. The whole paragraph comes, so a limit can stand anywhere in it.
+        ("Open all day", f"Tea.\n\nIt sells tea. {whole} It is small.\n\nMore.", [f"It sells tea. {whole} It is small."]),
+        ("Open all day", "Open all day for Dept. B only.", ["Open all day for Dept. B only."]), ("until 5 p.m.", "Open until 5 p.m. Sundays excepted.", ["Open until 5 p.m. Sundays excepted."]),
+        ("Open all day", "Open all day. That holds in May alone.", ["Open all day. That holds in May alone."]),
+        ("Open all day", "In May:\n- Open all day\n  except Sundays\n- Tea", ["In May: - Open all day except Sundays - Tea"]),
+        ("Open all day", "It has\n20. Open all day\nexcept Sundays.", ["It has 20. Open all day except Sundays."]),
+        # A number of the document itself is no head of an entry.
+        ("Open all day", "Unit C1: Open all day", ["Unit C1: Open all day"]), ("Open all day", "C1: Open all day\n\nTea.", ["C1: Open all day"]),
+        ("Open all day", "Tea." + entry + "- Unit C1: Open all day\n", ["- Unit C1: Open all day"]),
         # A mark goes wherever it stands, also over the end of a line, and in the words themselves.
         ("Open all day", "Open all day [C1: Low, look here] except Sundays [C12: Source unavailable].", [whole]),
         ("Open all day [C1: Low, look here]", "Open all day [C1: Low,\nlook here] except Sundays.\n[C2: High]\n\nMore.", [whole]),
-        # A whole table row is one piece, with or without its outer signs. So is an item of a list, and a heading.
-        ("all day", "| Shop | Open |\n|---|---|\n| One | all day. Not on Sundays. |\n| Two | in May |", ["| One | all day. Not on Sundays. |"]),
-        ("all day", "Shop | Open\n--- | ---\nOne | all day. But | not on Sundays\nTwo | in May", ["One | all day. But | not on Sundays"]),
-        ("Open all day", "Hours:\n- Open all day\n  except Sundays\n- Closed in May", ["- Open all day except Sundays"]),
-        ("Open all day", "It has\n20. Open all day\nexcept Sundays.", ["Open all day except Sundays."]),
-        ("Open all day", "Tea\n## Open all day in May\nIt is small.", ["## Open all day in May"]),
-        # Words in several places bring each place, and the same sentence only once. A part of a longer word is no place.
-        ("all day", f"{whole} Tea. In May it runs all day. {whole} A small dayroom.", [whole, "In May it runs all day."]),
-        ("day", "Dayroom, day by day. Someday.", ["Dayroom, day by day."]), ("Some", "Someday.", ["Someday."]),
-        # Words that run over several sentences bring all of them, also over the end of a paragraph.
-        ("all day. It closes", "Tea. Open all day. It closes at night in May. Tea.", ["Open all day. It closes at night in May."]),
-        ("all day It closes", "Open all day\n\nIt closes at night in May. Tea.", ["Open all day It closes at night in May."]),
-        # A point behind a short word ends no sentence, and neither does one before a small letter or a number.
-        ("until 5 p.m.", "It opens until 5 p.m. Sundays excepted. Tea.", ["It opens until 5 p.m. Sundays excepted."]),
-        ("for approx.", "It opens for approx. Forty days. Tea.", ["It opens for approx. Forty days."]),
-        ("until 5", "It opens until 5. Tea is hot.", ["It opens until 5."]), ("Open daily", "Open daily. 40 days.", ["Open daily. 40 days."]),
-        ("Open daily", "(Open daily.) \"Tea!\" *Hot.*", ["(Open daily.)"]),
-        # The list at the end of an annotated copy repeats the text. It counts only for words that stand nowhere else.
-        ("Open all day", whole + entry + "- **C1 \u00b7 LOOK HERE \u00b7 Low \u00b7 sourced \u00b7 only-one:** \"Open all day.\" Tea.\n    - **Gap:** no file says open all day.\n", [whole]),
-        ("40 days", whole + entry + "- **C1 \u00b7 Judgment:** \"Open.\"\n    - **Checked:** one.md gives 40 days in May. Tea.\n", ["one.md gives 40 days in May."]),
-        ("Open in May", "Tea." + entry + "- **C1 \u00b7 Low \u00b7 sourced:** \"Open in May.\" Tea.\n", ["\"Open in May.\""])]
+        # A table row comes below its header row, with or without its outer signs.
+        ("all day", "| Shop | Open in May |\n|---|---|\n| One | all day. Not on Sundays. |\n| Two | no |", ["| Shop | Open in May |\n| One | all day. Not on Sundays. |"]),
+        ("all day", "Hours:\nShop | Open\n--- | ---\nOne | all day. But | not on Sundays\nTwo | in May", ["Shop | Open\nOne | all day. But | not on Sundays"]),
+        ("Hours", "Hours of May:\n| Shop | Open |\n|---|---|\n| One | all day |", ["Hours of May:"]),
+        # Words in several places bring each place, and the same paragraph only once. A part of a longer word is no place.
+        ("all day", f"{whole}\n\nIn May it runs all day.\n\n{whole}\n\nA small dayroom.", [whole, "In May it runs all day."]),
+        ("day", "Dayroom.\n\nday by day", ["day by day"]), ("Some", "Someday.", ["Someday."]),
+        ("all day It closes", "Tea.\n\nOpen all day\n\nIt closes at night in May.\n\nTea.", ["Open all day It closes at night in May."]),
+        # A quoted claim in the list says the same as the text once more. Every other note counts, because it can go further than the text.
+        ("Open all day", whole + entry + "- **C1 \u00b7 LOOK HERE \u00b7 Low \u00b7 sourced \u00b7 single:** \"Open all day.\" Tea.\n    - **Gap:** no winter.\n", [whole]),
+        ("Open all day", "Open all day on weekdays." + entry + "- **C1 \u00b7 High \u00b7 sourced:** \"Open all day on weekdays.\"\n    - **Checked:** Open all day on weekends too. Tea.\n",
+         ["Open all day on weekdays.", "Open all day on weekends too. Tea."]),
+        ("Open all day", whole + entry + "- **C1 \u00b7 High:** \"Open all day\". Open all day in winter.\n", [whole, "Open all day in winter."]),
+        ("40 days", whole + entry + "- **C1 \u00b7 Judgment:** \"Open.\"\n    - **Checked:** one.md gives 40 days in May. Tea.\n", ["one.md gives 40 days in May. Tea."]),
+        ("Open in May", "Tea." + entry + "- **C1 \u00b7 Low \u00b7 sourced:** \"Open in May.\" Tea.\n", ["\"Open in May.\" Tea."]),
+        # Words that run over a head are found too, and the head is not shown.
+        ("Tea. - **Checked:** one.md", "Milk." + entry + "- **C1 \u00b7 Low:** \"Milk.\" Tea.\n    - **Checked:** one.md\n", ["Tea. one.md"])]
     for words, text, wanted in table:
         expect(run_checks.passages(words, text) == wanted, (words, text, run_checks.passages(words, text)))
         clean = check_grades.without_marks(text)
-        expect(" ".join(run_checks.pieces(clean)) == rules.one_blank(clean), ("a piece is missing", text))
+        expect(rules.one_blank(" ".join(body for _, body in rules.blocks(clean, rules.NOTES))) == rules.one_blank(clean), ("a piece is missing", text))
     refuses(lambda: run_checks.passages("Open all night", whole), "does not stand in the copy")
 
 
@@ -1368,7 +1393,8 @@ def redo_replaces_marks(root):
     ask.two_steps(shown, KEYS, path, quiet, hand)
     expect(ask.finished(items, KEYS, path) and len(asked) == 432 + 216 + 1, len(asked))
     states = {name: "sound" for slot in table for name in slot["folders"].values()}
-    loaded = score.load_runs({"slots": table}, states, keys, base / "out", rules.read_json(path), set())
+    labels = {(slot["folders"]["A"], n): entry["labels"] for slot in there.values() for n, entry in runs[slot["arm"]][slot["case"], slot["run"]]["claims"].items()}
+    loaded = score.load_runs({"slots": table}, states, keys, base / "out", rules.read_json(path), set(), labels)
     found = bars.part_1("statuses", CLAIMS, loaded["statuses"])
     expect((found["held_back"].items, found["flagged"].items, found["approved"].items) == (24, 0, 0), found["flagged"])
     expect((found["labelled"].runs, found["words"]["High"].uses) == (24, 36), found["words"])

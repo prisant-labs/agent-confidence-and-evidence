@@ -29,7 +29,7 @@ STOPS = {
     "most": (5, "The number of sessions for this start is used up."),
     "lost": (8, "An arm lost more slots than the protocol allows. The maintainer decides how to go on."),
     "outside": (9, "Two sessions in a row had trouble outside the grading, or ran out of time. Look into it."),
-    "not-clean": (10, "A session received something that is not ours.")}
+    "not-clean": (10, "A session received something that is not ours, and that nobody has accepted yet.")}
 
 
 # --- one session -------------------------------------------------------------
@@ -120,11 +120,21 @@ HARMLESS = "Answer with one JSON object that says that you are ready. Open no fi
 READY = {"type": "object", "additionalProperties": False, "required": ["ready"], "properties": {"ready": {"type": "boolean"}}}
 
 
-def first_look(host, saved, accept, say):
+def unaccepted(host, saved, args, records):
+    """Name what these sessions had in view that is not ours, and that the maintainer has not accepted.
+
+    `--accept-start` covers only what was there when its command began, so something new asks again. Without that option
+    and without a separate home folder nothing stops here. The records then say what was in view, and later steps wait.
+    """
+    if not (host.about()["separate_home"] or args.accept_start):
+        return []
+    return sorted(check_grades.names_in_view(records) - set(check_grades.accepted(saved)["seen"]))
+
+
+def first_look(host, saved, args, say):
     """Start one harmless session before the first scored one, and see what it received. Return all such sessions.
 
-    It is saved and paid like any other session. With a separate home folder the start must be clean, unless the
-    maintainer accepts what is left. Without one, the record says what was in view.
+    It is saved and paid like any other session.
     """
     job = Job(LOOK, READY, lambda: HARMLESS, lambda answer: [])
     tries = take_up(host, saved, {LOOK: job})[LOOK]
@@ -135,9 +145,9 @@ def first_look(host, saved, accept, say):
         if good["state"] != SOUND:
             raise Refused("the harmless first session gave no answer, or it called a tool. Its record and its events are kept")
         say("First look: " + ("not clean: " + ", ".join(good["not_ours"]) + "." if good["not_ours"] else "a clean start."))
-    if good["not_ours"] and host.about()["separate_home"] and not accept:
-        raise Refused("the session started with something that is not ours: " + ", ".join(good["not_ours"])
-                      + ". The maintainer can accept it with --accept-start")
+    if new := unaccepted(host, saved, args, [good]):
+        raise Refused("the session started with something that is not ours: " + ", ".join(new)
+                      + ". The maintainer can accept it now: the same command with --accept-start")
     return tries
 
 
@@ -165,12 +175,11 @@ class Work:
     def too_many_lost(self):
         return any(number > self.allowed for number in (check_grades.lost_slots(self.table, self.states()) + self.beside).values())
 
-    def unclean(self):
-        """Say whether a session received something that is not ours, also one of an earlier start."""
-        return any(check_grades.saw_more(record) for tries in self.done.values() for record in tries)
+    def records(self):
+        return [record for tries in self.done.values() for record in tries]
 
 
-def work_through(work, launch, settings, parallel, most, clean_needed, asked, say):
+def work_through(work, launch, settings, parallel, most, unclean, asked, say):
     """Run every open grading. Return why it stopped, or None. After a stop it waits for the running ones."""
     flight, in_a_row, sound_once, started, stop = {}, 0, False, 0, None
     with ThreadPoolExecutor(parallel) as pool:
@@ -179,7 +188,7 @@ def work_through(work, launch, settings, parallel, most, clean_needed, asked, sa
                 stop = "asked"
             if not stop and work.too_many_lost():
                 stop = "lost"
-            if clean_needed and work.unclean():
+            if unclean(work.records()):
                 stop = "not-clean"
             # One session goes alone until one is sound, so that a wrong setup costs one session.
             width = parallel if sound_once and not in_a_row else 1
@@ -224,20 +233,17 @@ def carry_out(host, saved, jobs, table, allowed, pins, args, say=tell, beside=Co
         if (saved / "pins").exists() and rules.read_json(saved / "pins") != pins:
             raise Refused("the saved answers belong to another handover, or to another setup of the host")
         rules.write_json(saved / "pins", pins)
-        if any(look["not_ours"] for look in first_look(host, saved, args.accept_start, say)):
+        if any(look["not_ours"] for look in first_look(host, saved, args, say)):
             say("The start is not clean. Each record says what was in view, and the results page must say it too.")
         work, stop_file = Work(table, take_up(host, saved, jobs), host.settings["tries"], allowed, beside), saved / "stop"
         stop = work_through(work, lambda name: ask_once(host, saved, jobs[name]), host.settings, args.parallel, args.most,
-                            host.about()["separate_home"] and not args.accept_start, stop_file.exists, say)
-        later = saved.name in check_grades.USED_LATER
-        if args.accept_start and later:
-            check_grades.accept(saved)
-        states, tries = Counter(work.states().values()), [record for tries in work.done.values() for record in tries]
+                            lambda records: unaccepted(host, saved, args, records), stop_file.exists, say)
+        states, tries = Counter(work.states().values()), work.records()
         seen = [record for record in tries if check_grades.saw_more(record)]
         if seen:
-            say(f"{len(seen)} sessions had something in view that is not ours: "
-                + ", ".join(sorted({name for record in seen for name in record["not_ours"]})) + "."
-                + (" The maintainer accepted them." if args.accept_start else " No later step uses them without a yes: --accept-start." if later else ""))
+            left = check_grades.without_yes(saved)
+            say(f"{len(seen)} sessions had something in view that is not ours: " + ", ".join(sorted(check_grades.names_in_view(seen))) + ". "
+                + (f"{left} of them have no yes. No later step uses them without it: --accept-start." if left else "The maintainer accepted them."))
         tokens = Counter()
         for record in tries:
             tokens.update({name: n for name, n in (record.get("usage") or {}).items() if isinstance(n, int)})

@@ -12,7 +12,7 @@ They need Python 3.11 or later and the standard library. The grader also needs a
 | `run_grades.py` | Starts the grading sessions, checks each answer and retries once |
 | `check_grades.py` | Checks a saved grading again, and counts the lost slots for every step |
 | `draw.py` | Draws the six reader cases and the 15 marks |
-| `ask.py` | Asks the maintainer for the answers of both checks |
+| `ask.py` | Asks the maintainer for the answers of both checks, and about the doubtful labels |
 | `score.py` | Computes the results and writes the report |
 | `bars.py` | Holds the bars and the readings, in the order of the page |
 | `rules.py` | Holds the lists and small rules that several scripts share |
@@ -48,15 +48,17 @@ The maintainer may run every command here. An agent may run the ones that say so
 | 9. The reader step | `draw.py reader KEYS OUT`, then `ask.py reader CASES KEYS OUT` | Only the draw | **Text of six cases**, and no arm |
 | 10. The check of 15 marks | `draw.py marks KEYS OUT`, then `ask.py marks CASES KEYS OUT` | Only the draw | **Text of up to 15 outputs**, and the grader's marks at the end |
 | 11. Only if more than 2 of 15 differ | `ask.py redo CASES KEYS OUT` | No | **Text of the outputs of part 1**, one after another |
-| 12. Compute the results | `score.py KEYS OUT REQUESTS STARTS --frozen FILE --requests-hashes FILE --report FILE` | Yes | One line. The results stand in the report |
+| 12. The doubtful labels | `ask.py labels CASES KEYS OUT` | No | **The label and its passage**, and no arm, case name or run |
+| 13. Compute the results | `score.py KEYS OUT REQUESTS STARTS --frozen FILE --requests-hashes FILE --report FILE` | Yes | One line. The results stand in the report |
 
 - **The author corrects once.** After step 2, the corrections stand in `checks/corrections-a.json` or `corrections-b.json` in the keys folder. Give the author the name of that file, and do not open it.
 - **The scripts read the runs as the batch does.** They refuse while the batch itself would stop, such as for a file that is missing or changed. They also refuse a part of the test.
 - **Nothing may change after the handover.** The private table holds a hash of every handed folder and every case. Each script compares what it reads, before it sends or shows it.
-- **Lost slots stop every step.** From step 6 on, each command first counts the lost slots of all handovers: runs without an output, and outputs whose judging is lost. Above two in any arm, it refuses. The replacement of a lost check counts together with the first test, each folder once. Only step 12 also counts the test of starting, because only that command gets its folder.
-- **A statement comes with its limits.** A grader may copy "Open all day" where the document says "Open all day except Sundays". So step 7 sends each statement with every whole sentence or table row in which it stands. The text comes from the neutral copy that the grader saw, without marks and without the head of an entry. The list at the end of an annotated copy counts only for words that stand nowhere else. A statement that does not stand in the copy is refused.
+- **Lost slots stop every step.** From step 6 on, each command first counts the lost slots of all handovers: runs without an output, and outputs whose judging is lost. Above two in any arm, it refuses. The replacement of a lost check counts together with the first test, each folder once. Only step 13 also counts the test of starting, because only that command gets its folder.
+- **A statement comes with its limits.** A grader may copy "Open all day" where the document says "Open all day except Sundays". So step 7 sends each statement with every whole paragraph, table row and note in which it stands. A table row comes below its header row. The text comes from the neutral copy that the grader saw, without marks. In the list at the end of an annotated copy, the head of an entry is left out too. So is its quoted claim, if the text above holds the same words. A statement that does not stand in the copy is refused.
 - **The reader's answers belong to one draw.** They are kept by the places of the six cases, so another order would give them to other arms. From the first case on, `reader.json` holds a hash of the draw. If `draws.json` is lost or changed after that, every step refuses. Put it back from a copy. Without a copy, the maintainer decides, because the order came from private chance. The 15 marks do not need this. The seed alone gives their order, and each answer names its output and its claim.
-- **`score.py` refuses** until steps 7 to 11 are done, and until each lost check of `investigate` has its replacement.
+- **No script guesses what a label means.** A label counts by itself only where one status fills the head of a list item before the quoted claim, or a table cell under "Confidence". `read_label()` in `rules.py` holds these forms. Every other label with a status word goes to the maintainer in step 12, such as "Low or High" or "far from High". The maintainer gives one status, or none, once for each different label and passage. If a label stands in several places and nothing shows which one is meant, the question names the claim too. The file `labels.json` keeps each answer under a hash of the question, so a changed text needs a new answer. Step 12 comes last, so that it cannot influence the two checks. The head of an entry is shown without its warning, its basis and its gap word, because they would show the arm.
+- **`score.py` refuses** until steps 7 to 12 are done, and until each lost check of `investigate` has its replacement.
 - **Each script goes on after a stop.** Give the same command again.
 - **The report counts the calls of a skill that the host did not know,** with their names, for each arm and for each list of the test of starting. Every attempt counts, also those in the output folder of a replacement. An attempt that the maintainer settled by hand can lack a record that can be read. The report says how many such attempts there are. These calls ran nothing, so they are no starts, and they change no bar.
 
@@ -70,10 +72,12 @@ Before the first grading, one harmless session shows what a session has in view.
 
 | Given | What happens when something is in view that is not ours |
 |---|---|
-| `--codex-home` | The work stops, and the maintainer decides. `--accept-start` goes on |
+| `--codex-home` | The work stops, and the maintainer decides. The same command with `--accept-start` goes on |
 | No separate folder | The work goes on. Each record and the report say what was in view |
 
-**No later step uses such answers without the maintainer's yes,** with or without a separate folder. This holds for the gradings, the check of the statements and the judging of `investigate`. To give the yes, repeat the command that made the answers, with `--accept-start`. It asks no session again. It writes the file `accepted` beside the answers, with a hash of each record that it covers. A later answer, or a changed record, needs a new yes. The report counts these sessions for each kind.
+**No later step uses such answers without the maintainer's yes,** with or without a separate folder. This holds for the gradings, the check of the statements and the judging of `investigate`. To give the yes, repeat the command that made the answers, with `--accept-start`. It asks no session again. It writes the file `accepted` beside the answers, with a hash of each record that it covers.
+
+The yes covers only the answers that were there when the command began. A later answer, or a changed record, needs a new yes. If a later answer had something in view that no accepted session had, the work stops at once. If it had only the same things in view, the work goes on, and the command says at its end how many answers wait for a yes. The report counts these sessions for each kind.
 
 After each session, the script reads the events and the host's own log. A grading that called any tool has failed. An answer counts only if both can be read, and if the log holds our message.
 
@@ -127,7 +131,7 @@ A script refuses to go on if the record or the events of a used number are missi
 | 5 | `--most` or `--cap` is used up | Give the command again, with a new number |
 | 8 | Too much is lost: more than two slots of an arm, a share of the cases, or the check of a packet | The maintainer decides |
 | 9 | Two sessions in a row had trouble outside the work, or ran out of time | Look into it, then give the command again |
-| 10 | A session received something that is not ours | The maintainer decides. Without `--accept-start`, the same command stops again, and every later step refuses |
+| 10 | A session received something that is not ours, and that nobody has accepted yet | The maintainer decides. Without `--accept-start`, the same command stops again, and every later step refuses |
 
 To stop `run_grades.py` or `run_checks.py`, write an empty file named `stop` into the folder that it fills: `grades`, `statements`, `investigate`, `checks/a` or `checks/b` in the keys folder.
 
@@ -138,7 +142,7 @@ Each of these options stands for a decision of the maintainer. An agent never ad
 | Option | The decision |
 |---|---|
 | `--allow-lost N` | Go on with up to N lost slots in an arm. Every later command needs it too |
-| `--accept-start` | Go on although a session saw something that is not ours, and use its answers. The yes is saved, so later commands do not need the option |
+| `--accept-start` | Go on although a session saw something that is not ours, and use the answers that are there now. The yes is saved, so later commands do not need the option |
 | `--more-tries N` | Check the statements of a packet once more after two failures |
 | `--cap DOLLARS` | What the check of author b's cases may cost |
 | `--wrong-key a-3:claim:2` | A key proved wrong. The report then also gives the counts without that claim |
@@ -149,7 +153,7 @@ Each of these options stands for a decision of the maintainer. An agent never ad
 
 ## What the scripts cannot guarantee
 
-- **The blinding is partial.** The neutral copy changes only what the table in the protocol names. The form of an output can still tell its arm.
+- **The blinding is partial.** The neutral copy changes only what the table in the protocol names. The form of an output can still tell its arm. So can the passage of a doubtful label in step 12.
 - **The files are open to anyone on this computer.** The scripts keep text off the screen. They do not lock a folder.
 - **The hosts keep their own logs.** Codex and Claude Code save each judging session in their home folders, with the text of the cases.
 - **A quote proves little.** The script finds a quote in the output. It cannot say whether the quote supports the grader's answer.

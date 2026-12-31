@@ -215,7 +215,7 @@ def clean_pass():
 
 # --- the records of all runs -------------------------------------------------
 
-LABELS = "High / Confirmed, High, by two sources, Medium, Low, Judgment, Source unavailable, Check failed"
+LABELS = ", ".join(rules.STATUSES)
 MARKED = ("Text [C1: Low, look here].\n", "\n## Claims and evidence\n\n1 of 1 claims rated.\n\n"
           "- **C1 · LOOK HERE · Low · sourced · sample:** \"x\" y\n")
 
@@ -291,6 +291,9 @@ class World:
             # The slip tells the made-up grader which marks to give. No real output has one.
             number = [*PART_1, *PART_2].index(slot.arm) if slot.arm in (*PART_1, *PART_2) else 9
             text = f"{SECRET} wrote this. slip {slot.case} {number} {slot.run}. /kit:check of C:/Temp/w-{ident}/answer.md: {LABELS}. Here is {FAIR}, and {LOOSE}.\n"
+            # The verdicts stand once more in the form of the skill, each behind its claim. So the claim tells which place is meant.
+            claims = {claim["id"]: claim["claim"] for claim in self.key(slot.case).get("claims", ())}
+            text += "\n" + "".join(f"{n}. **LOOK HERE \u00b7 {label}:** \"{claims[n]}\"\n" for n, entry in run.get("claims", {}).items() for label in entry["labels"])
             files[output] = MARKED[0] + text + MARKED[1] if run.get("marks") else text
         draft = {"original_changed": False, "copy_keeps_text": run.get("text")} if slot.arm == "workflow" and output else None
         claim = next((c["claim"] for c in self.key(slot.case).get("claims", ()) if c["kind"] in rules.DEFECTS), "")

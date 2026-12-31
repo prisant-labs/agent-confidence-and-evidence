@@ -187,15 +187,16 @@ Three rules treat a lost run differently:
 
 If any way loses more than two runs, all work on that way stops, and nobody opens a result. The maintainer then decides how to go on.
 
-### The maintainer checks twice by hand
+### What the maintainer does by hand
 
-Both checks come before anyone sees a result.
+Three steps come before anyone sees a result.
 
 1. **Can a person use the replies?** The maintainer reads six replies, two for each way of part 1. Each one allows three minutes to say "rely", "check" or "cannot tell" about five claims. The replies of `check` fail in any of these cases:
    - Neither of the two was finished in time.
    - Fewer than 5 of the 10 choices are right.
    - "Rely" was never right, or "check" was never right. Someone who always gives the same answer shows nothing.
 2. **Can we trust the grader?** The maintainer judges 15 claims before seeing the grader's answers. If more than 2 of the 15 differ, a person judges all planted errors and true claims of part 1 again by hand.
+3. **What does an unclear label mean?** A script reads a label only where its meaning is plain. It cannot safely read words such as "not quite High". So it does not guess. The maintainer reads each such label with the text around it, and says which label it gives, if any.
 
 The first check finds only a gross failure, because six replies are few.
 

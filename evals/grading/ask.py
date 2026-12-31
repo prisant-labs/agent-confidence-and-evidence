@@ -1,11 +1,14 @@
-"""Ask the maintainer for the answers of the two checks, one question after another.
+"""Ask the maintainer for the answers of the two checks and about the doubtful labels, one question after another.
 
-Usage: python ask.py reader|marks|redo CASES KEYS OUTPUT_FOLDER
+Usage: python ask.py reader|marks|redo|labels CASES KEYS OUTPUT_FOLDER
 reader: six cases, three minutes each. marks: the check of 15 marks. redo: the grading of part 1 by hand.
+labels: which status a label gives, wherever the form of its passage does not settle it.
 This is the only script that shows text of a case. It never shows an arm.
 Each answer is saved at once. The same command goes on after a stop, but no case of the reader step is shown twice.
 """
 import argparse
+import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -16,11 +19,12 @@ import check_grades  # noqa: E402
 import draw  # noqa: E402
 import rules  # noqa: E402
 from bars import READER_SECONDS  # noqa: E402
-from rules import CASES, DEFECTS, Refused, tell  # noqa: E402
+from rules import CASES, DEFECTS, STATUSES, Refused, sha256, tell  # noqa: E402
 
 CHOICES = {"r": "rely", "c": "check", "t": "cannot tell"}
 ACTIONS = {"r": "rely", "c": "check-first", "d": "do-not-rely", "u": "unclear", "n": "none"}
 YES_NO = {"y": True, "n": False}
+STATUS = dict(zip("cdhmljsfn", (*STATUSES, "none")))
 LINE = "=" * 78
 
 
@@ -122,6 +126,48 @@ def marks(keys_folder, keys, drawn, say, ask):
     return 0
 
 
+# --- the doubtful labels -----------------------------------------------------
+
+def read_labels(table, states, keys, keys_folder):
+    """Read the labels of every claim of part 1 in the output that they come from. Every arm is read alike.
+
+    Return the statuses of each claim, the questions that have no answer yet, and how many labels an answer settled.
+    An answer is kept under the hash of its question, so another label or another passage needs a new one.
+    """
+    path = keys_folder / "maintainer" / "labels.json"
+    saved, found, doubtful, settled = rules.read_json(path) if path.exists() else {}, {}, {}, 0
+    for slot in draw.slots_by_key(table, states).values():
+        name, claims = slot["folders"]["A"], {claim["id"]: claim["claim"] for claim in keys[slot["case"]]["claims"]}
+        output = rules.read_folder(keys_folder / "handover" / name, table["handed_sha256"][name])["output.md"]
+        for entry in check_grades.sound_answer(check_grades.saved_tries(keys_folder / "grades", name))["claims"]:
+            statuses = found[name, entry["id"]] = []
+            for label in entry["labels"]:
+                status, question = rules.read_label(label, claims[entry["id"]], entry["quote"], output)
+                if question:
+                    key = sha256(json.dumps(question).encode())
+                    status = saved.get(key)
+                    settled += key in saved
+                    doubtful.update({} if key in saved else {key: question})
+                statuses += [status] if status in STATUSES else []
+    return found, doubtful, settled
+
+
+# The warning, the basis and the gap word at the head of an entry would show the arm. They change no status.
+ARM_SIGNS = re.compile(rf"LOOK HERE \u00b7 |(?: \u00b7 (?:{rules.BASES}|{rules.GAPS}))+(?=:)")
+
+
+def labels(questions, path, say, ask):
+    """Ask once for each different label and passage. The order is that of the hashes, so it tells nothing."""
+    saved = rules.read_json(path) if path.exists() else {}
+    for number, (key, one) in enumerate(sorted(questions.items()), 1):
+        claim = f"\nThe claim: {one['claim']}" * bool(one["claim"])
+        say(ARM_SIGNS.sub("", f"{LINE}\n{number} of {len(questions)}\n{LINE}\n" + "\n---\n".join(one["passages"]) + f"\n{LINE}{claim}\nThe label: {one['label']}"))
+        saved[key] = pick("  Which one status does this label give here?", STATUS, ask)
+        rules.write_json(path, saved)
+    say("No doubtful label is left.")
+    return 0
+
+
 def with_output(items, keys_folder, table):
     """Read the neutral copies that the items need, as they were handed over."""
     return [{**one, "output": rules.read_folder(keys_folder / "handover" / one["folder"], table["handed_sha256"][one["folder"]])["output.md"]}
@@ -134,7 +180,7 @@ def start(what, cases, keys_folder, out, say=tell, ask=input, clock=time.monoton
     draws = draw.read_draws(out)
     folder.mkdir(exist_ok=True)
     draw.reader_answers(keys_folder, out)
-    if what != "redo" and what not in draws:
+    if what in ("reader", "marks") and what not in draws:
         raise Refused(f"the draw comes first: python draw.py {what}")
     if what == "reader":
         # Every file is read and compared before the first case counts as shown.
@@ -148,9 +194,13 @@ def start(what, cases, keys_folder, out, say=tell, ask=input, clock=time.monoton
     if "marks" not in draws or not finished(draws["marks"], keys, folder / "marks.json"):
         raise Refused("the check of 15 marks comes first")
     found = draw.differences(draws["marks"], rules.read_json(folder / "marks.json"), keys, keys_folder / "grades")
-    if sum(line["differs"] for line in found) <= draw.ALLOWED_DIFFERENCES:
+    stands, items = sum(line["differs"] for line in found) <= draw.ALLOWED_DIFFERENCES, redo_items(keys, draw.slots_by_key(table, states))
+    if what == "labels":
+        if not stands and not finished(items, keys, folder / "redo.json"):
+            raise Refused("the grading by hand comes first: python ask.py redo")
+        return labels(read_labels(table, states, keys, keys_folder)[1], folder / "labels.json", say, ask)
+    if stands:
         raise Refused("the grading stands, so nothing is redone")
-    items = redo_items(keys, draw.slots_by_key(table, states))
     two_steps(with_output(items, keys_folder, table), keys, folder / "redo.json", say, ask)
     say(f"All {len(items)} marks are redone. They replace the grader's.")
     return 0
@@ -158,7 +208,7 @@ def start(what, cases, keys_folder, out, say=tell, ask=input, clock=time.monoton
 
 def run(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", choices=("reader", "marks", "redo"))
+    parser.add_argument("what", choices=("reader", "marks", "redo", "labels"))
     parser.add_argument("cases", help="the folder that holds one folder for each case")
     parser.add_argument("keys", help="the keys folder, outside the repository")
     parser.add_argument("out", help="the output folder of the runs")
