@@ -1,6 +1,6 @@
 # The eight statuses on one page
 
-A status says what the agent found when it looked. It does not say how sure the agent feels. The examples come from [the museum memo](README.md), which is invented. [The confidence rules](../../references/confidence.md) are the full version, and they decide if this page and that one differ.
+A status says what the agent found when it looked. It does not say how sure the agent feels. The examples come from [the museum memo](README.md#a-memo-for-a-decision), which is invented. [The confidence rules](../../references/confidence.md) are the full version, and they decide if this page and that one differ.
 
 | Status | What it means | An example from the memo | What you do |
 |---|---|---|---|

@@ -1,6 +1,6 @@
 # How we test, for technical readers
 
-**In short:** The first test compares `check` with one sentence of prompt, once on each of 12 invented cases with answer keys. A model from another company grades neutral copies of the replies. A person reads the statuses, and a script turns all of it into bars and fixed readings. A larger test of all three skills is set aside. No test has run, so no result exists, and the settings are still marked `provisional`.
+**In short:** The first test compares `check` with one sentence of prompt, once on each of 12 invented cases with answer keys. A model from another company grades neutral copies of the replies. A person reads the statuses, and a script turns all of it into bars and fixed readings. A larger test of all three skills is set aside. No test has run, so no result exists. The 38 files of the small test were locked on 2026-12-30, before any case was written. Their settings still say `provisional`, because the lock covers the files as they stood, and no script reads that word.
 
 This page says how each rule is computed and enforced, and in which file. The next section is about the small test, and the rest is about the full one. [The small protocol](../evals/small/bars.md) and [the full protocol](../evals/bars.md) govern. A difference between them and this page is an error of this page. [How we test this plugin](how-we-test.md) explains the same rules in everyday words.
 
