@@ -1,10 +1,10 @@
 # How we test this plugin
 
-**In short:** The plugin puts a label on each important claim in a text that an AI wrote. The first test asks one question. Does `check`, the tool that rates a finished text, find more wrong claims than one good sentence of prompt, and still let you use the right ones? No test has run yet, so no result exists.
+**In short:** The plugin puts a label on each important claim in a text that an AI wrote. The first test asks one question. Does `check`, the tool that rates a finished text, find more wrong claims than one good sentence of prompt, and still let you use the right ones? The test is under way, and it has no result yet.
 
 This page explains the rules in everyday words. **The first test is a small one,** and the next two sections are all you need for it. A larger test was planned before it, and is set aside for now. Everything from ["The full test"](#the-full-test-which-is-set-aside) on describes the larger one.
 
-The rules, the pass marks and the scripts of the small test were locked on 2026-12-30, before anyone had written a test text.
+The rules, the pass marks and the scripts of the small test were last locked on 2026-12-31, before anyone had written a test text.
 
 The rules themselves stand in two protocols, one for [the small test](../evals/small/bars.md) and one for [the full test](../evals/bars.md). The protocols decide. If this page says something else, this page is wrong. [The technical page](how-we-test-technical.md) says how each rule is computed.
 

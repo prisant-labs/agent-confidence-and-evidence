@@ -90,7 +90,7 @@ A new agent may be the same model with the same habits. It removes the pull of t
 
 ## What we do not know
 
-- How often each status is right. [The first test](how-we-test-technical.md) covers `check`, and it has not run.
+- How often each status is right. [The first test](how-we-test-technical.md) covers `check`. It is under way, and it has no result yet.
 - Whether the words High, Medium and Low help a reader. The first test does not ask that.
 - How two runs vary on the same text. We have compared only a few by hand.
 - How the skills behave on models other than the ones we tried.

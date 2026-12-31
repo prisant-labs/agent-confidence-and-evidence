@@ -14,4 +14,4 @@ Changes that a user of this project would notice. The format follows [Keep a Cha
 - The plugin loads in Claude Code and in Codex.
 - Two worked examples show [what the skills return](docs/examples/README.md): all three for an invented memo, and two for a coding agent's report. Also, [a guide](docs/examples/status-guide.md) explains the eight statuses on one page.
 - New pages lead you through [your first check](docs/getting-started.md) and [daily use](docs/guide.md). Others hold [the reference](docs/reference.md), [the design](docs/how-it-works.md) and [advice for agents and tools](docs/for-agents.md).
-- Two new pages explain how the plugin will be tested: [one for everyone](docs/how-we-test.md), and [one for technical readers](docs/how-we-test-technical.md).
+- Two new pages explain how the plugin is tested: [one for everyone](docs/how-we-test.md), and [one for technical readers](docs/how-we-test-technical.md).
