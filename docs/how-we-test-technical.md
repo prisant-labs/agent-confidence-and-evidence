@@ -1,17 +1,71 @@
 # How we test, for technical readers
 
-**In short:** The first test compares `check` and `annotate` with one sentence of prompt, on invented cases with answer keys. Two smaller tests cover `investigate` and the start of `check`. A model from another company grades neutral copies of the outputs. A script turns the grades into bars and fixed readings. The test has not run, so no result exists, and the settings are still marked `provisional`.
+**In short:** The first test compares `check` with one sentence of prompt, once on each of 12 invented cases with answer keys. A model from another company grades neutral copies of the replies. A person reads the statuses, and a script turns all of it into bars and fixed readings. A larger test of all three skills is set aside. No test has run, so no result exists. The 38 files of the small test were locked on 2026-12-30, before any case was written. Their settings still say `provisional`, because the lock covers the files as they stood, and no script reads that word.
 
-This page says how each rule is computed and enforced, and in which file. [The bars](../evals/bars.md) are the protocol, and they govern. A difference between that page and this one is an error of this page. [How we test this plugin](how-we-test.md) explains the same rules in everyday words.
+This page says how each rule is computed and enforced, and in which file. The next section is about the small test, and the rest is about the full one. [The small protocol](../evals/small/bars.md) and [the full protocol](../evals/bars.md) govern. A difference between them and this page is an error of this page. [How we test this plugin](how-we-test.md) explains the same rules in everyday words.
 
 | To read | File |
 |---|---|
-| Every rule, bar and reading | [`evals/bars.md`](../evals/bars.md) |
+| Every rule, bar and reading of the small test | [`evals/small/bars.md`](../evals/small/bars.md) |
+| How to run the small test | [`evals/small/README.md`](../evals/small/README.md) |
+| Why it comes first | [Decision record 0006](internal/decisions/0006-test-check-first-with-one-reply-for-each-case.md) |
+| Every rule, bar and reading of the full test | [`evals/bars.md`](../evals/bars.md) |
 | Why the bars are fixed and stop nothing | [Decision record 0004](internal/decisions/0004-test-with-fixed-bars-and-no-stop-rule.md) |
 | What a case and a key look like | [`evals/case-brief.md`](../evals/case-brief.md) |
 | What the grader is told | [`evals/grader-prompt.md`](../evals/grader-prompt.md) |
 | How to run the arms | [The runner](../evals/runner/README.md) |
 | How to grade and score | [The grading scripts](../evals/grading/README.md) |
+
+## The small test
+
+[`small.py`](../evals/small/small.py) is the only command. It loads the scripts of the runner and the grading with other settings, [`plan.json`](../evals/small/plan.json). That file keeps the arms `plain` and `statuses` of the full test, 12 cases and one run. A self-test holds every other setting against `arms.json`. To run it, follow [its own page](../evals/small/README.md).
+
+| What | How the small test does it |
+|---|---|
+| Runs, isolation, attempts, neutral copies, grading | The scripts of the full test. The sections below hold, but not where they speak of three rounds, of two lost slots, of other arms or of requests |
+| Gradings | 48, which is two for each reply. A lost run makes it two fewer |
+| The grader prompt | [A copy without the labels](../evals/small/grader-prompt.md) and without task C. A self-test compares it with the full one |
+| The home folder of the Codex sessions | Must be a separate one. `find_host()` needs the option, and `Codex` refuses a blank value, the ordinary folder and that of `CODEX_HOME`. A hash of the path is pinned |
+| The check of the cases | An answer that saw something else waits for the maintainer's yes, in `check_cases()` before the corrections and in `reviewed()` before the hashes. Both shares and the runs need the same freeze file |
+| Cases and keys | The private list of the keys holds a hash of the list of cases. `need_the_same_set()` compares them before the handover copies anything |
+| The freeze | `small.py files` prints what it must hold, and compares a whole freeze file with `--frozen`. `small.py` compares the freeze and the keys before it grades or shows a text |
+| Lost slots | At most one for each arm. A lost slot is filled in against the Statuses arm, in `count()`. If only a grading is lost, the statuses of that reply are still read. `find()` also counts everything with the best answers in the lost place. If every bar would then pass, the maintainer decides, and it is never a pass |
+| Votes | None. Every measure counts the one reply |
+| The reader's action, the named problem, the cause | From the grader, in 48 sessions |
+| The status of a claim | From the maintainer, in `statuses()`. The page fixes what counts, and the screen repeats it. `confirm_strong()` asks once more about every Confirmed and High, whatever the key says. Each answer is kept under the reply and the claim. The grader is not asked for labels |
+| The check of 15 marks | `draw_marks()` takes five defects and three accurate claims of the Statuses arm, and four and three of the Plain prompt. It draws from all 12 cases. The screen says how many differ, and the report says which |
+| Confirmed and High | One such status on a seeded defect or on a claim without evidence is a miss. If a reply is missing, the bar is "not shown" at best |
+| Bars and readings | `judge()` and `read()`. The report takes the wording from the protocol. A self-test compares the numbers and the rows |
+| Reliance by mistake | The measure `relied` counts the action `rely` on the 24 defects and the 8 claims without evidence. It is no bar. `reliance_lines()` puts it first in the report and lists the claims. If every bar passes and `check` has at least `PAUSE` = 2 more, `read()` gives the row of the pause in place of the pass |
+| Documents and code | `is_document()` uses the list of code cases that `check_cases.py` holds each key against. `topic_lines()` shows four measures for each topic. A lead of zero or less on the 18 defects in documents adds a sentence, and changes no recommendation |
+| The one repeat | `round` in `plan.json`, which is frozen. The second report puts "stop testing this version" in the place of "repeat" |
+
+The reader step, the test of starting, the control without levels, part 2 and the checks of `investigate` are left out. So `read_label()`, `usable_marks()` and the check of statements decide nothing here.
+
+The chances assume independent claims. If both arms flag 3 defects in 4, a lead of 4 appears in about 12% of tests. If they flag 9 in 10 and 7 in 10, it appears in about 69%. If one wrong claim in 50 got Confirmed or High, 62% of tests would show none among the 24 defects.
+
+The last figure counts all bars together. With 9 in 10 against 7 in 10, `check` passes every bar in about half of all tests. With 3 in 4 for both arms, it passes in about 1 in 16. These are its assumptions:
+
+- Both arms approve 93% of the accurate claims, and mark down every other one.
+- A claim without evidence gets the right label in 97%, a strong word in 0.5%, and another wrong answer in 2.5%.
+- A defect gets a strong word in 0.5%, whatever else happens to it.
+- Every claim is covered, no slot is lost, and all claims are independent.
+
+The pause at 2 more claims relied on has chances of its own. They count a test as passed if `check` flags at least 20 defects and leads by at least 4. The other bars are left out. A claim that is not flagged is relied on, or held back without its problem named.
+
+| Flagged, `check` and Plain prompt | Relied on, `check` and Plain prompt | 1 more | 2 more | 3 more |
+|---|---|---:|---:|---:|
+| 90% and 70% | 3% and 3% | 27% | 8% | 2% |
+| 90% and 70% | 5% and 5% | 28% | 11% | 3% |
+| 90% and 70% | 10% and 10% | 26% | 13% | 5% |
+| 80% and 60% | 15% and 5% | 76% | 57% | 36% |
+| 80% and 60% | 20% and 5% | 90% | 78% | 61% |
+
+Each cell is the share of the passed tests in which `check` has at least that many more. In the first three rows such a pause is a false alarm. In the last two it is right. A margin of 2 was chosen because a false alarm costs little: somebody reads a few claims. It still misses many real differences. So the report lists the claims whatever the number is.
+
+## The full test, set aside
+
+Everything from here on describes the full test.
 
 ## Arms and runs
 
@@ -205,9 +259,9 @@ The claims of one case are not independent, so these chances are only a guide. N
 
 ## Known gaps in the scripts
 
-**Unusual Markdown is still misread.** The last review showed forms that give a wrong label, pass a conflicting mark, fail a sound copy or lose a limit of a statement. Examples are `__High__`, a rating that a later line withdraws, and a line that begins with "C1". We searched 112 saved texts of the trials for seven such forms and found none. Those texts come from a few made-up subjects, so this does not show that the forms are rare. How the test deals with them is not decided yet.
+**Unusual Markdown is still misread.** The last review showed forms that give a wrong label, pass a conflicting mark, fail a sound copy or lose a limit of a statement. Examples are `__High__`, a rating that a later line withdraws, and a line that begins with "C1". We searched 112 saved texts of the trials for seven such forms and found none. Those texts come from a few made-up subjects, so this does not show that the forms are rare. The small test avoids them, because a person reads the statuses and no document is graded. They must be dealt with before the full test runs.
 
-The review also found the gaps below, and they stay open for the first test. Most need a lost or damaged file, or two commands at the same time. Two habits of the operator cover most of them:
+The review also found the gaps below, and they stay open. The rows about runs, gradings and pins also hold for the small test. Most need a lost or damaged file, or two commands at the same time. Two habits of the operator cover most of them:
 
 - Back up the output folder and the keys folder after each step.
 - Never run two judging commands at the same time.
@@ -229,15 +283,16 @@ The review also found the gaps below, and they stay open for the first test. Mos
 
 ## Judge it or repeat it
 
-No case exists yet, and the authors write them only after the freeze. Until then you can check the machinery. The three self-tests call no model and cost nothing:
+No case exists yet, and the authors write them only after the freeze. Until then you can check the machinery. The four self-tests call no model and cost nothing. Run them one after another:
 
 ```text
 python evals/runner/selftest.py
 python evals/runner/selftest_batch.py
 python evals/grading/selftest_grading.py
+python evals/small/selftest_small.py
 ```
 
-To repeat the test, you need Python, a signed-in `claude` and a signed-in `codex`. The scripts were tried with Python 3.12, and the grading scripts also with 3.11. You also need cases, keys and requests of your own, written by [the case brief](../evals/case-brief.md) and [the request brief](../evals/request-brief.md). Make the freeze file first, as [the runner](../evals/runner/README.md) shows. Then follow steps 1 to 3 of [the grading scripts](../evals/grading/README.md), which check the cases and write the lists of hashes. After that come the runs, and then the other steps of the grading scripts.
+To repeat the test, you need Python, a signed-in `claude` and a signed-in `codex`. The scripts were tried with Python 3.12, and the grading scripts also with 3.11. You also need cases, keys and requests of your own, written by [the case brief](../evals/case-brief.md) and [the request brief](../evals/request-brief.md). Make the freeze file first, as [the runner](../evals/runner/README.md) shows. For the small test, follow [its own page](../evals/small/README.md). For the full test, follow steps 1 to 3 of [the grading scripts](../evals/grading/README.md), which check the cases and write the lists of hashes. After that come the runs, and then the other steps of the grading scripts.
 
 Three limits matter most when you judge a result:
 

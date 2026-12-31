@@ -24,9 +24,9 @@ PAGE = (REPO / "evals" / "bars.md").read_text(encoding="utf-8")
 RUNS = (1, 2, 3)
 
 
-def page_table(title):
+def page_table(title, page=PAGE):
     """Return the rows of the first table under a heading of the page, without its first row."""
-    section = re.split(r"^#{2,3} ", PAGE.split(f" {title}\n", 1)[1], maxsplit=1, flags=re.M)[0]
+    section = re.split(r"^#{2,3} ", page.split(f" {title}\n", 1)[1], maxsplit=1, flags=re.M)[0]
     lines = re.search(r"(?:^\|.*\n)+", section, re.M)[0].splitlines()
     return [[cell.strip() for cell in line.strip("|").split("|")] for line in lines[2:]]
 

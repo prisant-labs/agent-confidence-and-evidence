@@ -15,7 +15,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import slots  # noqa: E402
-from run_case import CASE_FILE, Refused, check_case, find_claude, run_case, sha256  # noqa: E402
+from run_case import CASE_FILE, CONFIG, Refused, check_case, find_claude, run_case, sha256  # noqa: E402
 from run_starts import assess_any  # noqa: E402
 from slots import Plan, Slot  # noqa: E402
 
@@ -107,7 +107,8 @@ def make_plan(args, claude=None):
     ours, others, claims = (arms, single, {}) if args.what == "arms" else (single, arms, {})
     if not ours:
         raise Refused("no case fits these arms")
-    pins = {"frozen_sha256": freeze and freeze["sha256"], "hashes_sha256": list_hash}
+    # The settings are pinned too, so that the small test and the full one never share a folder.
+    pins = {"frozen_sha256": freeze and freeze["sha256"], "hashes_sha256": list_hash, "config_sha256": sha256(CONFIG.read_bytes())}
     if args.what == "investigate" and args.keys:
         claims, pins["keys_sha256"] = read_claims(Path(args.keys).resolve(), cases, sorted({slot.case for slot in ours}))
     elif args.what == "investigate" and not args.dry_run:

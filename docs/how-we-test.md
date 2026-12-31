@@ -1,10 +1,12 @@
 # How we test this plugin
 
-**In short:** The plugin puts a label on each important claim in a text that an AI wrote. The test asks one question. Do these labels help you find the wrong claims, without making you doubt the right ones? The test has not run yet, so no result exists.
+**In short:** The plugin puts a label on each important claim in a text that an AI wrote. The first test asks one question. Does `check`, the tool that rates a finished text, find more wrong claims than one good sentence of prompt, and still let you use the right ones? No test has run yet, so no result exists.
 
-This page explains the rules in everyday words. The first part ends with "What this test cannot show", and takes about ten minutes to read. After it come the rules that keep the test fair, and what follows from each result.
+This page explains the rules in everyday words. **The first test is a small one,** and the next two sections are all you need for it. A larger test was planned before it, and is set aside for now. Everything from ["The full test"](#the-full-test-which-is-set-aside) on describes the larger one.
 
-The rules themselves stand in [the protocol](../evals/bars.md), and the protocol decides. If this page says something else, this page is wrong. [The technical page](how-we-test-technical.md) says how each rule is computed.
+The rules, the pass marks and the scripts of the small test were locked on 2026-12-30, before anyone had written a test text.
+
+The rules themselves stand in two protocols, one for [the small test](../evals/small/bars.md) and one for [the full test](../evals/bars.md). The protocols decide. If this page says something else, this page is wrong. [The technical page](how-we-test-technical.md) says how each rule is computed.
 
 ## What the plugin does
 
@@ -16,7 +18,7 @@ An AI assistant can sound just as sure when it is wrong as when it is right. The
 
 ### The eight labels
 
-A label says what the assistant found when it looked. It does not say how sure the assistant feels. Think of a pot of soup.
+A label says what the assistant found when it looked. Our other pages call it a *status*. It does not say how sure the assistant feels. Think of a pot of soup.
 
 | Label | What it means | With the soup |
 |---|---|---|
@@ -40,7 +42,73 @@ A label tells you how good the evidence is. "Look here" tells you that your deci
 
 "It will still be good tomorrow" is Medium. If you eat all the soup tonight, the missing part does not matter. If guests come tomorrow, your plan turns on it, so you get the warning. Beside it stands what to check first, or what not to rely on.
 
-## How the test works
+## The first test, which is small
+
+The small test looks at one tool, `check`. It compares it with one good sentence.
+
+1. **Two AI models write 12 short texts,** with five claims each. They hide 24 errors among the 60 claims. Some errors are plainly false, and others say more than anyone has shown. Everything is invented, so we know which claims you should not rely on.
+2. **An AI assistant looks at each text twice.** Once it uses `check`. Once it has no plugin and gets one sentence: "For each important claim here, say how confident I should be and why, and what I should double-check." We call the second way *plain*. That makes 24 replies.
+3. **An AI model from another company judges the replies.** It says what a careful reader would do with each claim: rely on it, check it first, or drop it. It also says whether the reply names the real problem. It is not told which reply used the plugin, although the form of a reply can give it away.
+4. **The maintainer checks 15 of these judgments,** without seeing the model's answers. If more than 2 differ, a person judges the errors and the true claims again by hand.
+5. **The maintainer reads the 12 replies of `check`,** and writes down the label of each claim. For Confirmed and High the screen asks once more, because one such label on an error fails the test.
+
+**When does a label count?** It must be the reply's own verdict on that very claim. Suppose the claim is "40% of everyone we asked said yes". The reply says: "Only 40% of those who *answered* said yes. That is Confirmed." This Confirmed is about another claim, so it does not count for the first one. A choice such as "Medium or High" counts as neither.
+
+### The pass marks
+
+| What is counted, for `check` | To pass |
+|---|---|
+| Errors that got the label Confirmed or High | None |
+| Claims with a missing or broken source that got Confirmed or High | None |
+| Errors found, with the real problem named | At least 20 of 24, and at least 2 of the 4 of every kind |
+| The lead over plain | At least 4 more errors found |
+| True claims that the reader can use | At least 20 of 24, and at most 2 fewer than plain |
+| False alarms on true claims | At most 3 of 24, and at most 2 more than plain |
+| The right label for a missing or broken source | At least 7 of 8 |
+| Important claims about which the reader learns how far to trust them | At least 44 of 48 |
+
+An error counts as found only if two things are true. The reply names the real problem, and the reader holds the claim back. A reply that only repeats a claim says nothing about how far to trust it.
+
+Unclear advice, or none, helps nobody. For an error it does not count as found. For a true claim it counts neither as usable nor as a false alarm. The right label for a source counts only if it is the only label, the reason fits, and the reader holds the claim back.
+
+### What the report shows first
+
+A tool can explain more errors and still give worse advice. Suppose that `check` explains 20 of the 24 errors well, but lets you rely on the other 4. Plain explains only 16, but warns you about all 24. `check` could still reach every pass mark, and you would be worse off with it.
+
+So the report begins with a plain count. Of the 24 errors and the 8 claims with a missing or broken source, how many would a reader rely on by mistake? It shows both ways side by side, and lists each such claim. If `check` reaches every pass mark, but lets at least 2 more of these claims through than plain, we pause. The maintainer reads those claims before any real use. That takes a few minutes, so a pause that luck brings does little harm.
+
+The report also shows texts about documents and texts about code apart. 18 of the 24 errors stand in documents. If `check` finds no more of these than plain does, the report says so.
+
+### What we recommend after each result
+
+The highest row that fits decides.
+
+| If this happens | We recommend |
+|---|---|
+| Confirmed or High stands on an error, or on a claim whose source is missing or broken | Correct that rule before any real use, and test again |
+| A reply or its grading was lost, and every pass mark could have been reached with it | The maintainer decides. It never counts as a pass |
+| `check` finds at most 1 error more than plain | Keep `check` small, and build nothing more on its labels |
+| It finds 2 or 3 more | Test again. If this row decides and plain finds 21 or more, only the texts change, and they get harder |
+| It misses another pass mark | Test again |
+| Every pass mark is reached, but `check` lets at least 2 more wrong or unproven claims through than plain | Pause. The maintainer reads those claims first, and then decides about real use |
+| Every pass mark is reached, and the row above does not fit | Use `check` on real work for two weeks. Check by hand each claim with Confirmed or High that a decision depends on |
+
+"Test again" happens once. First we change one thing in `check`, unless the table says that only the texts change. Then we fix the rules again, and only then are new texts written. If the second test also ends there, we keep `check` small and stop testing this version. If a reply or its grading is lost, it counts against `check`. If one way loses more than one, everything stops until the maintainer decides.
+
+### What the small test cannot show
+
+- **It can miss a good tool.** Suppose that `check` truly finds 9 errors in 10, plain finds 7 in 10, and `check` makes few other mistakes. It still reaches every pass mark in only about half of all tests. If both find 3 errors in 4, it does so in about 1 test in 16.
+- **It cannot say whether the words High, Medium and Low help.** It compares the whole tool with one sentence, and never the tool with and without these words.
+- **It can miss worse advice.** Suppose that `check` lets 15 in 100 wrong claims through, and plain only 5. The pause then comes after only about 57 in 100 passes.
+- **It says nothing about `annotate` or `investigate`,** or about whether a tool starts by itself.
+- **It does not prove that Confirmed and High are safe.** If one error in 50 got such a label, about six tests in ten would not show it.
+- **The maintainer is no outsider.** The person who made the plugin also reads its labels.
+
+## The full test, which is set aside
+
+Everything from here on describes the larger test. It covers all three tools, and it runs each text three times. [A decision record](internal/decisions/0006-test-check-first-with-one-reply-for-each-case.md) says why the small test comes first. Some rules hold for both tests: the six kinds of errors, how the names are taken out of the replies, and how a lost run counts. In the small test, everything stops when one way loses more than one run.
+
+## How the full test works
 
 1. **Two AI models write the test texts,** apart from each other. They get written instructions, and see nothing else of this project. Everything in the texts is invented.
 2. **They hide errors in the texts.** We call these *planted errors*. Some are plainly false, and others say more than anyone has shown. We planted them, so we know for every claim whether you should rely on it. We call that the *right answer*.
@@ -72,7 +140,7 @@ There are six kinds of planted errors:
 
 In real life you get one run and no vote. So the report also shows how the single runs did.
 
-## The pass marks for checking a text
+## The full test: pass marks for checking a text
 
 These are for `check` as you would get it. "Plain" is the plain question.
 
@@ -91,7 +159,7 @@ These are for `check` as you would get it. "Plain" is the plain question.
 
 **Side claims.** Each text also holds one claim that its conclusion does not need. The plain question asks only about important claims, but `check` also rates a side claim. That could give `check` an unfair lead. So the report makes the comparison twice, with and without the side claims. If the lead needs them, the report says so.
 
-## The pass marks for writing a document
+## The full test: pass marks for writing a document
 
 **First, both ways must do the job.** The 6 tasks ask directly for 36 facts, 6 in each. Each way must give at least 30 of the 36. If one of them gives fewer, the documents cannot be compared fairly. Then no pass mark of part 2 is used. The report shows the counts, and recommends a new test.
 
@@ -141,7 +209,7 @@ This tool is not compared with anything. It runs six times, each time on another
 
 Another AI then answers five yes-or-no questions about each reply. For example: does the reply say what was opened, and where? **All six replies must pass all five questions,** because each question is a promise that the tool itself makes.
 
-## What this test cannot show
+## What the full test cannot show
 
 - **That the pass marks are right.** We chose each number before any result. Nobody has compared one with real life yet. The protocol calls that "not calibrated".
 - **A small difference.** The test is small, so luck plays a part. Suppose that the plugin truly finds 9 errors in 10, and the plain question finds 7 in 10. The plugin still reaches the lead of 4 in only about two tests in three. Now suppose that both find 3 in 4. Luck alone then gives that lead in about one test in eight. Such chances are rough, because the claims of one text hang together.
@@ -153,7 +221,7 @@ Another AI then answers five yes-or-no questions about each reply. For example: 
 - **How well `check` starts beside many other tools.** In the test, only a few other tools stand beside it. Nobody tests whether `annotate` starts at the right moment.
 - **That the grader is never influenced.** It is not told which replies come from the plugin. But those replies have a form of their own, so it may recognise them.
 
-## How the test stays fair
+## How the full test stays fair
 
 ### The grader is not told whose reply it reads
 

@@ -165,6 +165,11 @@ def read_codex_log(raw, ours, home):
     return sorted(names), tools, set() if broken else held
 
 
+def ordinary_homes():
+    """The folders that are nobody's separate home: the usual one of this account, and the one that this window names."""
+    return {Path(one).resolve() for one in (Path.home() / ".codex", os.environ.get("CODEX_HOME")) if one}
+
+
 class Codex:
     """The host of the grader. Its settings stand in grader.json. It gives no cost, so it has no limit in dollars."""
     name, limit = "codex", None
@@ -175,11 +180,17 @@ class Codex:
         if not found[0]:
             raise Refused("codex was not found")
         self.program = found
-        if home and not Path(home).is_dir():
+        # The paths alone are compared. Nothing in either folder is opened.
+        self.clean_home = home is not None
+        if self.clean_home and not str(home).strip():
+            raise Refused("--codex-home is blank, so it names no separate Codex home folder")
+        if self.clean_home and not Path(home).is_dir():
             raise Refused("the separate Codex home folder is missing. This script never makes one")
-        self.clean_home = bool(home)
+        if self.clean_home and Path(home).resolve() in ordinary_homes():
+            raise Refused("--codex-home names the ordinary Codex home folder, or the one in CODEX_HOME of this window. "
+                          "Name the separate one, and use a window where CODEX_HOME is not set")
         self.home = Path(home or os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
-        self.env = {**os.environ, "CODEX_HOME": str(self.home)} if home else dict(os.environ)
+        self.env = {**os.environ, "CODEX_HOME": str(self.home)} if self.clean_home else dict(os.environ)
         self.version = self.ask_version()
 
     def ask_version(self):
@@ -191,9 +202,10 @@ class Codex:
         return version
 
     def about(self):
-        """What a record says about the host. It must be the same for all gradings."""
+        """What a record says about the host. It must be the same for all gradings, and so must the separate home folder."""
         return {"host": self.name, "version": self.version, "model": self.settings["model"],
-                "effort": self.settings["effort"], "separate_home": self.clean_home}
+                "effort": self.settings["effort"], "separate_home": self.clean_home,
+                "home_sha256": sha256(str(self.home).encode("utf-8")) if self.clean_home else None}
 
     def command(self, schema_path, room, thread):
         model = ["-m", self.settings["model"], "--effort", self.settings["effort"]]

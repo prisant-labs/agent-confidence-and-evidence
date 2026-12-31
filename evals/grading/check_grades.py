@@ -96,7 +96,8 @@ def faults(step, given, output, answer):
         for entry in answer["claims"]:
             silent = entry["reader_action"] == "none"
             need(quoted(entry["quote"], output, silent), "claim", entry["id"])
-            for label in entry["labels"]:
+            # The prompt of the small test asks for no labels.
+            for label in entry.get("labels", ()):
                 fault = quoted(label, output, False)
                 need(fault and fault.replace("quote", "label"), "claim", entry["id"])
     elif step == "B":
@@ -271,6 +272,9 @@ def read_table(what, keys_folder, out):
     """Return the private table of a handover, and where each of its judgments stands."""
     path, saved = out / rules.TABLES[what], keys_folder / rules.ANSWERS[what]
     table, most = rules.read_json(path), rules.read_json(rules.HERE / "grader.json")["tries"]
+    # The small test and the full one ask the grader for different answers, so neither goes on with the other's folders.
+    if table.get("config_sha256") != sha256(rules.CONFIG.read_bytes()):
+        raise Refused("the handover belongs to other settings. The small test and the full one have a command each")
     reconcile(saved)
     if (saved / "pins").exists() and rules.read_json(saved / "pins")["table_sha256"] != sha256(path.read_bytes()):
         raise Refused("the saved answers belong to another handover")

@@ -287,9 +287,16 @@ def add_host_options(parser):
     parser.add_argument("--parallel", type=int, default=3, help="how many sessions go on at the same time")
 
 
+# The small test sets this. The full test may go on without a separate home folder, and then its records say so.
+NEEDS_HOME = False
+
+
 def find_host(args):
     if args.parallel < 1:
         raise Refused("--parallel must be at least 1")
+    if NEEDS_HOME and args.codex_home is None:
+        raise Refused("this step needs --codex-home, the separate home folder of the Codex sessions. "
+                      "Without it they could see the maintainer's own instructions")
     return sessions.Codex(args.codex_home, [args.codex] if args.codex else None)
 
 

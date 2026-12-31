@@ -453,17 +453,27 @@ def only_one(index, which="this output folder"):
         yield
 
 
-def keep_pins(index, pins):
-    """Refuse to go on with another freeze file or another list than an earlier start had.
+def read_pins(index):
+    path = index / "batch.pins"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def compare_pins(kept, pins):
+    """Refuse other pins than those of the first start. One that is missing there counts as another.
 
     Only `investigate` has a list of keys, so its pin joins the others when that command first starts.
     """
-    path, fresh = index / "batch.pins", index / "batch.pins.new"
-    kept = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    differ = [name for name, value in pins.items() if kept.get(name, value) != value]
+    differ = [name for name, value in pins.items() if (value if name == "keys_sha256" and name not in kept else kept.get(name)) != value]
     if differ:
-        raise Refused(f"the output folder belongs to another freeze file or another list: {', '.join(differ)}")
-    if not kept and any(index.glob("*.json")):
+        raise Refused(f"the output folder belongs to another freeze file, another list or other settings: {', '.join(differ)}")
+
+
+def keep_pins(index, pins):
+    """Refuse to go on with another freeze file, another list or other settings than an earlier start had."""
+    path, fresh, kept = index / "batch.pins", index / "batch.pins.new", read_pins(index)
+    if kept:
+        compare_pins(kept, pins)
+    elif any(index.glob("*.json")):
         raise Refused("the output folder holds records that no batch made")
     fresh.write_text(json.dumps({**kept, **pins}), encoding="utf-8")
     os.replace(fresh, path)
@@ -627,6 +637,10 @@ def add_options(parser):
 
 def check_options(args):
     """Refuse a start without its three guards. There is no default for any of them."""
+    given = {name: getattr(args, name, None) for name in ("cases", "out", "frozen", "hashes")}
+    blank = [name for name, path in given.items() if path is not None and not str(path).strip()]
+    if blank:
+        raise Refused(f"the path is blank for: {', '.join(blank)}")
     missing = [name for name in ("frozen", "hashes", "cap") if getattr(args, name) is None]
     if missing and not args.dry_run:
         raise Refused(f"missing: {', '.join('--' + name for name in missing)}")

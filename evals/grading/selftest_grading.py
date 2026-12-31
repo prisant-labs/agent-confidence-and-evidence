@@ -257,7 +257,7 @@ def handover_and_its_refusals(root):
     code, lines = world.grade(host, allow_lost=3, most=2, parallel=1)
     expect(code == 5 and "The start is not clean" in "\n".join(lines) and len(host.asked) == 2, (code, lines))
     # A record from another freeze, a changed case and a changed key are all refused.
-    altered(world.freeze_file, lambda data: data + b"\n", world.hand_over, "made from other inputs")
+    altered(world.freeze_file, lambda data: data + b"\n", world.hand_over, "frozen_sha256")
     altered(world.hash_file, lambda data: data.replace(world.hashes["a-1"].encode(), b"0"), world.hand_over, "a-1")
     # What the batch would stop at, stops the handover too: a file that is gone, and a case that is gone.
     gone = next((world.out / "index").glob("*.events.jsonl"))
@@ -273,6 +273,37 @@ def handover_and_its_refusals(root):
     rules.write_json(world.hash_file, listed)
     rules.write_json(world.keys / "a-1.json", {})
     refuses(world.hand_over, "the key of a-1")
+
+
+def keys_stay_with_their_cases(root):
+    """Every set of cases has the same names. So the keys of another set are refused by the list of cases that they belong to."""
+    runs, other = clean_pass(), World(root, {})
+    world, own = World(root, runs), None
+    with open(other.cases / "a-1" / "answer.md", "a", encoding="utf-8") as file:
+        file.write("Another set.\n")
+    (other.keys / slots.HASH_LIST).unlink()
+    other.hash_file.unlink()
+    check_cases.write_hashes(other.cases, other.keys, other.hash_file)
+    own, world.keys = world.keys, other.keys
+    # The keys themselves are the same here, so only the two lists can tell the sets apart.
+    refuses(world.hand_over, "another set of cases")
+    expect(not (other.keys / "handover").exists() and not (world.out / "blind-table.json").exists(), "a copy was made")
+    world.keys = own
+    expect(world.hand_over() == (144, 0, 252) and world.hand_over() == (144, 0, 252), "the right keys, and once more")
+    # On a later start too: a list that names other cases, one that names none, and cases that were reviewed under another freeze.
+    path = own / slots.HASH_LIST
+    for change, part in (({"cases_sha256": "0"}, "another set of cases"), ({"cases_sha256": None}, "another set of cases"),
+                         ({"reviewed_sha256": "0"}, "reviewed with another freeze file")):
+        altered(path, lambda data: json.dumps({**json.loads(data), **change}).encode(), world.hand_over, part)
+    altered(path, lambda data: json.dumps({"format": "hashes-1", "sha256": json.loads(data)["sha256"]}).encode(), world.hand_over, "another set")
+    # The lists are written once. A second set of cases never takes over the keys of the first.
+    refuses(lambda: check_cases.write_hashes(other.cases, own, other.base / "third.json"), "exists and differs")
+    # The runs and the handover belong to one settings file.
+    altered(world.out / "index" / "batch.pins", lambda data: data.replace(SETTINGS.encode(), b"0"), world.hand_over, "config_sha256")
+    altered(world.out / "index" / "batch.pins", lambda data: b"{}", world.hand_over, "frozen_sha256")
+    host = Host(runs)
+    altered(world.out / "blind-table.json", lambda data: data.replace(SETTINGS.encode(), b"0"), lambda: world.grade(host), "other settings")
+    expect(not host.asked and not host.looks, "a session started")
 
 
 # --- a whole test, from made-up records to the report ------------------------
@@ -609,6 +640,10 @@ def a_lost_replacement_counts(root):
 
 # --- one grading, its check and its retry ------------------------------------
 
+# The hash of the settings file, which every table of a handover holds.
+SETTINGS = sha256(rules.CONFIG.read_bytes())
+
+
 def small_world(root):
     """A handover with one output of part 1, for the checks of the loop."""
     base = Path(tempfile.mkdtemp(dir=root))
@@ -621,7 +656,7 @@ def small_world(root):
         files = {"output.md": output.encode(), file: json.dumps(value).encode()}
         make_handoff.write_folder(keys / "handover" / name, files)
         handed[name] = hash_files(files)
-    rules.write_json(out / "blind-table.json", {"frozen_sha256": "f", "handed_sha256": handed, "slots": [
+    rules.write_json(out / "blind-table.json", {"frozen_sha256": "f", "config_sha256": SETTINGS, "handed_sha256": handed, "slots": [
         {"case": "a-3", "arm": "statuses", "run": 1, "id": "x", "folders": {"A": "aaaaaaaaaaaa", "B": "bbbbbbbbbbbb"}}]})
 
     def go(host, **changes):
@@ -1055,9 +1090,9 @@ def shares_are_checked(root):
     write_cases(base / "cases")
     write_keys(base / "keys")
 
-    def go(host, author, keys="keys", **changes):
+    def go(host, author, keys="keys", frozen=None, **changes):
         lines, options = [], SimpleNamespace(**{"accept_start": False, "cap": None, **changes})
-        code = run_checks.check_cases(host, author, base / "cases", base / keys, options, lines.append)
+        code = run_checks.check_cases(host, author, base / "cases", base / keys, options, lines.append, frozen)
         expect(SECRET not in "\n".join(lines), lines)
         return code, "\n".join(lines)
     host = Checker({}, {3: BAD})
@@ -1123,6 +1158,25 @@ def shares_are_checked(root):
         refuses(lambda: go(host, "a", "seen", accept_start=accept), "nobody has accepted")
         expect(len(host.asked) == asked, (asked, len(host.asked)))
     expect(go(host, "a", "seen", accept_start=True)[0] == 0, "the second yes")
+    # The yes to the harmless start covers no later answer, also when it saw the same thing. Without a separate home folder nothing
+    # stops on the way. Either way the corrections wait, and the next yes releases them without a new session.
+    for name, clean in (("start", True), ("ordinary", False)):
+        write_keys(base / name)
+        host, given = Checker({}, {}, clean=clean, not_ours=["one"]), base / name / "checks" / "corrections-a.json"
+        if clean:
+            refuses(lambda: go(host, "a", name), "not ours")
+        refuses(lambda: go(host, "a", name, accept_start=clean), "12 of the answers")
+        expect(len(host.asked) == 12 and not given.exists(), (name, len(host.asked)))
+        refuses(lambda: go(host, "a", name), "12 of the answers")
+        expect(go(host, "a", name, accept_start=True)[0] == 0 and len(host.asked) == 12 and given.exists(), (name, "the yes"))
+    # A share never goes on under another freeze file, or with another home folder.
+    write_keys(base / "pinned")
+    expect(go(Checker({}), "a", "pinned", frozen="f")[0] == 0 == go(Checker({}), "a", "pinned", frozen="f")[0], "the same freeze")
+    refuses(lambda: go(Checker({}), "a", "pinned", frozen="g"), "another freeze file")
+    host = Checker({})
+    about = host.about()
+    host.about = lambda: {**about, "home_sha256": "another"}
+    refuses(lambda: go(host, "a", "pinned", frozen="f"), "another setup of the host")
     # A packet that changes in the middle of the conversation is not sent.
     write_keys(base / "third")
 
@@ -1216,7 +1270,7 @@ def statement_world(root, outputs):
         handed[name] = hash_files(files)
         entries.append({"case": "a-p1", "arm": PART_2[number % 2], "run": number, "id": "x", "folders": {"C": name}})
         save_try(keys / "grades", name, 1, "sound", {"unsupported": [{"statement": one, "warned": False} for one in statements]})
-    rules.write_json(out / "blind-table.json", {"frozen_sha256": "f", "cases_sha256": slots.hash_list(base / "cases"),
+    rules.write_json(out / "blind-table.json", {"frozen_sha256": "f", "config_sha256": SETTINGS, "cases_sha256": slots.hash_list(base / "cases"),
                                                 "handed_sha256": handed, "slots": entries})
 
     def check(host, **changes):
@@ -1346,7 +1400,7 @@ def small_draw(root):
     write_keys(base / "keys")
     rules.write_json(base / "keys" / slots.HASH_LIST, {"format": "hashes-1", "sha256": slots.hash_list(base / "keys")})
     entries = [{"case": case, "arm": arm, "run": 1, "id": "x", "folders": {"A": f"{case}{arm}"}} for case in CASES for arm in PART_1]
-    rules.write_json(base / "out" / "blind-table.json", {"slots": entries})
+    rules.write_json(base / "out" / "blind-table.json", {"config_sha256": SETTINGS, "slots": entries})
     for entry in entries:
         save_try(base / "keys" / "grades", entry["folders"]["A"], 1, "sound")
     return base / "keys", base / "out"
@@ -1484,12 +1538,41 @@ def scripts_name_errors_by_place(root):
     expect(code == 4 and "KeyError at selftest_grading.py" in text and SECRET not in text, text)
 
 
+def a_home_folder_is_separate(root):
+    """A blank value and the ordinary folder are no separate home. The paths alone decide, so the ordinary one can be made up here."""
+    base = Path(tempfile.mkdtemp(dir=root)).resolve()
+    own, usual, named = (base / name for name in ("own", "usual", "named"))
+    for folder in (own, usual, named):
+        folder.mkdir()
+    program = [sys.executable, "-c", f"print('codex-cli {Host.settings['version']}')"]
+    kept = sessions.ordinary_homes
+    sessions.ordinary_homes = lambda: {usual, named}
+    try:
+        first = sessions.Codex(own, program).about()
+        expect(first["separate_home"] and first == sessions.Codex(str(own) + "/", program).about(), first)
+        expect(first != sessions.Codex(base, program).about(), "another home folder looks the same")
+        expect(sessions.Codex(None, program).about()["separate_home"] is False, "no option")
+        for bad, part in (("", "blank"), ("  ", "blank"), (usual, "ordinary"), (str(usual / ".." / "usual"), "ordinary"), (named, "ordinary"), (base / "none", "missing")):
+            refuses(lambda: sessions.Codex(bad, program), part)
+    finally:
+        sessions.ordinary_homes = kept
+    expect((Path.home() / ".codex").resolve() in sessions.ordinary_homes(), "the usual folder")
+    # The switch of the small test. The full one goes on without the option.
+    options = SimpleNamespace(parallel=1, codex_home=None, codex=sys.executable)
+    run_grades.NEEDS_HOME = True
+    try:
+        refuses(lambda: run_grades.find_host(options), "needs --codex-home")
+    finally:
+        run_grades.NEEDS_HOME = False
+
+
 CHECKS = {
     **selftest_scoring.CHECKS,
     "cases: every broken rule is found": case_check_finds_faults,
     "cases: the script shows no text and writes both lists": case_check_shows_no_text,
     "handover: the neutral copy follows the table": neutral_copies,
     "handover: folders tell nothing, and wrong inputs are refused": handover_and_its_refusals,
+    "handover: keys stay with their cases": keys_stay_with_their_cases,
     "whole: from the records to the report": whole_test,
     "whole: a lost check of investigate is replaced once": lost_check_is_replaced,
     "whole: changed material is refused": changed_material_is_refused,
@@ -1504,6 +1587,7 @@ CHECKS = {
     "hosts: the message goes through a pipe": message_goes_through_a_pipe,
     "hosts: what a Codex session left is read rightly": codex_is_read_rightly,
     "hosts: what a Claude session left is read rightly": claude_is_read_rightly,
+    "hosts: a separate home folder is another one": a_home_folder_is_separate,
     "hosts: a text cannot close its own marker": a_text_cannot_close_its_marker,
     "checks: the prompts and their schemas": prompts_are_closed,
     "checks: a share of the cases, in one conversation": shares_are_checked,
