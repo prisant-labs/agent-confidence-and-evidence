@@ -10,6 +10,7 @@ Changes that a user of this project would notice. The format follows [Keep a Cha
 - The new `check` skill rates how far to trust the key claims in an answer, a file or pasted text.
 - The new `investigate` skill looks into one claim, or plans how to settle it.
 - The new `annotate` skill writes a copy of a Markdown document with confidence marks and the evidence.
+- `check` and `investigate` tell the agent to ask before it runs anything that changes files, sends something or publishes something.
 - The plugin loads in Claude Code and in Codex.
 - Two worked examples show [what the skills return](docs/examples/README.md): all three for an invented memo, and two for a coding agent's report. Also, [a guide](docs/examples/status-guide.md) explains the eight statuses on one page.
 - New pages lead you through [your first check](docs/getting-started.md) and [daily use](docs/guide.md). Others hold [the reference](docs/reference.md), [the design](docs/how-it-works.md) and [advice for agents and tools](docs/for-agents.md).
