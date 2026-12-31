@@ -56,7 +56,7 @@ Claude may start `check` when you ask "how sure are you about that?", and `annot
 
 - **Your agent reads the files,** as with any other request. What it reads goes to the company that runs the model. The plugin itself has no server and collects nothing.
 - **The web is on by default.** Add `--no-web` to keep the agent to your files and the conversation.
-- **The agent may run commands** to check a claim, such as a search or a test. Your permission settings decide what it may do without asking.
+- **The agent may run commands** to check a claim, such as a search or a test. The skills tell it to ask before it runs anything that changes files. Your permission settings are the real limit.
 
 [The guide](docs/guide.md) covers daily use, cost and time, and what to do when something goes wrong.
 

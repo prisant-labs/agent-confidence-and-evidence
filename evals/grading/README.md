@@ -97,7 +97,7 @@ After each session, the script reads the events and the host's own log. A gradin
 | The script died before the session came to its end | No. The same command asks again |
 | The script died, and the session still came to its end | The answer is checked and counts |
 
-**A miscount is no broken rule.** The prompts ask for at most 10 words in a quote and 40 in a statement. The script fails an answer only above 20 and 60, because a grader miscounts by a word and does it again in the retry. Each quote must still stand in the output, letter for letter.
+**A miscount is no broken rule.** The prompts ask for at most 10 words in a quote and 40 in a statement. The script fails an answer only above 20 and 60, because a grader miscounts by a word and does it again in the retry. The words of each quote must still stand in the output. The script ignores bold type, underscores and backticks there, and it treats all quotation marks and dashes of one sort alike. A label and a statement must stand there letter for letter.
 
 ## What the check of author b's cases costs
 
@@ -137,6 +137,8 @@ A script refuses to go on if the record or the events of a used number are missi
 | 8 | Too much is lost: more than two slots of an arm, a share of the cases, or the check of a packet | The maintainer decides |
 | 9 | Two sessions in a row had trouble outside the work, or ran out of time | Look into it, then give the command again |
 | 10 | A session received something that is not ours, and that nobody has accepted yet | The maintainer decides. Without `--accept-start`, the same command stops again, and every later step refuses |
+
+**When a share of the cases is lost,** the same command stops again. If the maintainer wants to go on, move the folder `checks/a` or `checks/b` out of the keys folder, and keep it. The same command then checks that share from its beginning. For author b, the money that was spent no longer counts, so lower the cap by it.
 
 To stop `run_grades.py` or `run_checks.py`, write an empty file named `stop` into the folder that it fills: `grades`, `statements`, `investigate`, `checks/a` or `checks/b` in the keys folder.
 

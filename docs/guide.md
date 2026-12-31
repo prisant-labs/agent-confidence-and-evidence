@@ -78,6 +78,7 @@ The plugin has no server, and it collects nothing. It is a set of instructions t
 
 - **Your agent reads your files,** as it does for any other request. What it reads goes to the company that runs the model, under your own account and its terms.
 - **The web is on by default** for all three skills. The rules forbid private names and figures in a search. They are instructions, and no lock, so use `--no-web` for a private text. A web page that your text names then counts as Source unavailable.
+- **The agent may run commands** to check a claim, such as a search or a test. The skills tell it to ask before it runs anything that changes files, sends something or publishes something. Your permission settings are the real limit.
 - **An annotated copy is a new file** with evidence in it. Read it before you share it.
 
 ## What it costs

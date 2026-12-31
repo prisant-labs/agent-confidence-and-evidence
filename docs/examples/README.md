@@ -5,7 +5,7 @@
 | [A memo for a decision](#a-memo-for-a-decision) | All three skills on one page of text, and all eight statuses |
 | [A coding agent's report](#a-coding-agents-report) | `check` on "it is done", and a plan by `investigate` |
 
-**Everything in the texts is invented. The replies are real.** Each request on this page ran once on 2026-12-30, in Claude Code with the model `claude-opus-5-6`, no personal settings and the web off. Nobody edited what came back. We wrote the texts with mistakes in them. So the examples show what a reply looks like, and they do not show how often a reply is right. [How we test](../how-we-test.md) covers that question, and the answer is not known yet.
+**Everything in the texts is invented. The replies are real.** Each request on this page ran once on 2026-12-30, in Claude Code with the model `claude-opus-5-6`, no personal settings and the web off. Nobody edited what came back. After these runs, `check` got one more sentence, which tells it to ask before it runs anything that changes files. We wrote the texts with mistakes in them. So the examples show what a reply looks like, and they do not show how often a reply is right. [How we test](../how-we-test.md) covers that question, and the answer is not known yet.
 
 ## A memo for a decision
 

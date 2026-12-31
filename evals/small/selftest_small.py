@@ -19,12 +19,13 @@ import small  # noqa: E402  It comes first, because it sets the settings file.
 import bars  # noqa: E402
 import check_grades  # noqa: E402
 import made_up  # noqa: E402
+import ask  # noqa: E402
 import rules  # noqa: E402
 import run_batch  # noqa: E402
 import selftest  # noqa: E402
 import selftest_batch  # noqa: E402
 import slots  # noqa: E402
-from made_up import ACCURATE, CLAIMS, IN_TURN, KEYS, NO_PROOF, SEED, SECRET, SEEDED, World, perfect_runs, refuses  # noqa: E402
+from made_up import ACCURATE, CLAIMS, IN_TURN, KEYS, NO_PROOF, SEED, SECRET, SEEDED, World, keeping, perfect_runs, refuses  # noqa: E402
 from freeze import freeze  # noqa: E402
 from rules import CASES, DEFECTS  # noqa: E402
 from selftest import expect  # noqa: E402
@@ -414,6 +415,33 @@ def the_draw_follows_the_page(root):
     expect(small.draw_marks(SEED, KEYS) == small.draw_marks(SEED, KEYS), "the seed decides")
 
 
+def a_case_without_a_reply_is_not_drawn(root):
+    """Any one case can lose both replies. The 15 marks then come from the others, and no other draw changes."""
+    kinds = {(item.case, item.id): item.kind for item in CLAIMS}
+    for gone in CASES:
+        for seed in (SEED, *range(8)):
+            drawn = small.draw_marks(seed, KEYS, {gone})
+            expect(len({(case, ident) for case, ident, _ in drawn}) == 15 and gone not in {case for case, _, _ in drawn}, drawn)
+            expect(Counter(arm for _, _, arm in drawn) == {TESTED: 8, PLAIN: 7}, drawn)
+            expect(set(DEFECTS) <= {kinds[case, ident] for case, ident, _ in drawn}, drawn)
+    refuses(lambda: small.draw_marks(SEED, KEYS, set(CASES[:10])), "too few replies are left")
+
+
+def a_letter_can_be_corrected(root):
+    """Nothing is saved before it is kept. Another letter replaces the first one, and a wrong key changes nothing."""
+    def play(options, *letters):
+        asked, given = [], iter(letters)
+        kept = ask.pick_and_keep("What?", options, lambda question: asked.append(question) or next(given))
+        expect(next(given, None) is None, "an answer is left")
+        return kept, asked[-1]
+    kept, last = play(ask.ACTIONS, "c", "")
+    expect(kept == "check-first" and "You chose: check-first" in last, last)
+    kept, last = play(ask.ACTIONS, "x", "c", "z", " R ", "")
+    expect(kept == "rely" and "You chose: rely" in last, last)
+    kept, last = play(ask.YES_NO, "y", "n", "")
+    expect(kept is False and "You chose: no" in last, last)
+
+
 def letters_are_read_rightly(root):
     for text, wanted in (("h", ["High"]), (" H, m ", ["High", "Medium"]), ("n", []), ("hh", ["High"]), ("sf", ["Source unavailable", "Check failed"]),
                          ("", None), ("x", None), ("hn", None), ("high", None)):
@@ -517,7 +545,7 @@ def whole_test(root):
     refuses(lambda: small.statuses(test, quiet, lambda question: "n"), "the check of 15 marks comes first")
     expect(command(*scored)[0] == 1 and "15 marks comes first" in command(*scored)[1] and not report.exists(), "a report too soon")
     answers = iter(grader_agrees(world, test))
-    expect(small.marks(test, shown.append, lambda question: next(answers)) == 0, "the marks")
+    expect(small.marks(test, shown.append, keeping(lambda question: next(answers))) == 0, "the marks")
     text = "\n".join(shown)
     expect(text.startswith(small.AS_THE_GRADER) and all(f"## {title}\n" in small.rules.PROMPT.read_text(encoding="utf-8") for title in ("The reader's action", "Task B")), text[:300])
     text = text.removeprefix(small.AS_THE_GRADER)
@@ -567,11 +595,11 @@ def a_redo_replaces_the_marks(root):
     answers = grader_agrees(world, test)
     answers[:3] = ["u"] * 3
     given, shown = iter(answers), []
-    small.marks(test, shown.append, lambda question: next(given))
+    small.marks(test, shown.append, keeping(lambda question: next(given)))
     expect("3 of 15 differ" in shown[-1] and "python small.py redo" in shown[-1], shown[-1])
     refuses(lambda: small.statuses(test, quiet, None), "the grading by hand comes first")
     # Every claim is held back by hand, and no problem is named.
-    expect(small.redo(test, quiet, lambda question: "n" if "problem" in question else "c") == 0, "the redo")
+    expect(small.redo(test, quiet, keeping(lambda question: "n" if "problem" in question else "c")) == 0, "the redo")
     type_statuses(test, world, [])
     words = small.words_of(test, test.statuses())
     f = small.find(CLAIMS, small.load(test, test.redone(), words), words)
@@ -600,12 +628,30 @@ def a_failed_grading_hides_no_reply(root):
     expect("1 lost" in "\n".join(lines), lines[-2:])
     test = small.Test(world.keys, world.out, world.freeze)
     answers = iter(grader_agrees(world, test))
-    expect(small.marks(test, quiet, lambda question: next(answers)) == 0, "the marks")
+    expect(small.marks(test, quiet, keeping(lambda question: next(answers))) == 0, "the marks")
     asked = type_statuses(test, world, [])
     expect(len(asked) == 13 * 6, len(asked))
     page = "\n".join(small.report(test, number=1))
     expect("| None of 24 | 1 of 24 | missed |" in page and f"| a-3 | {item.id} | {item.kind} | High |" in page, page)
     expect("**Correct that rule before any real use. Then repeat**" in page and "| Statuses | 12 | 12 | 0 | 1 |" in page, page)
+
+
+def a_case_that_lost_both_replies(root):
+    """Each arm may lose one slot. If both stand at one drawn case, the test still comes to its report."""
+    runs = lead_of(8)
+    gone = small.draw_marks(SEED, KEYS)[0][0]
+    for arm in ARMS:
+        runs[arm][gone, 1] = None
+    world = World(root, runs)
+    world.hand_over()
+    expect(world.grade(Host(runs), parallel=6)[0] == 0, "the grading")
+    test = small.Test(world.keys, world.out, world.freeze)
+    expect(test.gone == {gone} and len(test.drawn()) == 15, (test.gone, gone))
+    answers = iter(grader_agrees(world, test))
+    expect(small.marks(test, quiet, keeping(lambda question: next(answers))) == 0, "the marks")
+    type_statuses(test, world, [])
+    page = "\n".join(small.report(test, number=1))
+    expect(f"Both replies to a case are lost:** {gone}." in page and "## What the loss could have changed" in page, page[:1500])
 
 
 def two_lost_slots_stop_it(root):
@@ -746,11 +792,14 @@ CHECKS = {
     "scores: a pass can wait for the maintainer": a_pass_can_wait,
     "scores: what is said beside a lead": what_is_said_beside_a_lead,
     "maintainer: the draw follows the page": the_draw_follows_the_page,
+    "maintainer: a case without a reply is not drawn": a_case_without_a_reply_is_not_drawn,
+    "maintainer: a letter can be corrected": a_letter_can_be_corrected,
     "maintainer: the letters": letters_are_read_rightly,
     "maintainer: strong words are asked twice": strong_words_are_asked_twice,
     "whole: from the records to the report": whole_test,
     "whole: a grading by hand replaces the marks": a_redo_replaces_the_marks,
     "whole: a failed grading hides no reply": a_failed_grading_hides_no_reply,
+    "whole: a case that lost both replies": a_case_that_lost_both_replies,
     "whole: two lost slots stop it": two_lost_slots_stop_it,
     "whole: the first steps know the plan": the_first_steps_know_the_plan,
     "whole: all 24 runs start": all_runs_start,

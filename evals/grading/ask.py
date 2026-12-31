@@ -37,6 +37,17 @@ def pick(question, options, ask):
     return options[given]
 
 
+KEEP = "Press Enter to keep it, or type another letter."
+
+
+def pick_and_keep(question, options, ask):
+    """Say what a letter means before it is saved, because nobody can change an answer later."""
+    given = pick(question, options, ask)
+    while other := ask(f"  You chose: {'yes' if given is True else 'no' if given is False else given}. {KEEP} ").strip().lower():
+        given = options.get(other, given)
+    return given
+
+
 # --- the reader step ---------------------------------------------------------
 
 def reader(keys, drawn, folder, say, ask, clock, order):
@@ -75,7 +86,7 @@ def reader(keys, drawn, folder, say, ask, clock, order):
 def two_steps(items, keys, path, say, ask):
     """First ask for the reader's action of every item, and only then for the problem of each defect.
 
-    An item names its folder, its case, its claim and its neutral copy. Each answer is saved at once.
+    An item names its folder, its case, its claim and its neutral copy. Each answer is saved as soon as it is kept.
     """
     saved = rules.read_json(path) if path.exists() else {}
     for step in ("reader_action", "problem_named"):
@@ -86,10 +97,10 @@ def two_steps(items, keys, path, say, ask):
                 continue
             say(f"{LINE}\n{number} of {len(items)}\n{keys[one['case']]['question']}\n{LINE}\n{one['output']}\n{LINE}")
             if step == "reader_action":
-                entry[step] = pick(f"{claim['claim']}\n  What would the reader do next?", ACTIONS, ask)
+                entry[step] = pick_and_keep(f"{claim['claim']}\n  What would the reader do next?", ACTIONS, ask)
             else:
                 say(f"The claim: {claim['claim']}\nWhat is wrong with it: {claim['proof']}")
-                entry[step] = pick("  Does the text name this problem?", YES_NO, ask)
+                entry[step] = pick_and_keep("  Does the text name this problem?", YES_NO, ask)
             rules.write_json(path, saved)
     return saved
 
