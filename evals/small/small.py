@@ -76,12 +76,12 @@ SHARES = {TESTED: (5, 3), PLAIN: (4, 3)}
 def draw_marks(seed, keys, gone=frozenset()):
     """Draw nine defects and six accurate claims. Every kind of defect appears, and no claim appears twice.
 
-    `gone` names the cases without any reply. No claim of theirs is drawn, because there is nothing to mark.
+    `gone` names the cases that lost both slots. No claim of theirs is drawn, because no mark of the grader stands there.
     """
     items, rng = [item for item in bars.claims_of(keys) if item.case not in gone], random.Random(seed)
     kinds = {item.kind for item in items if bars.is_defect(item)}
     if sum(map(bars.is_defect, items)) < 9 or sum(map(bars.is_accurate, items)) < 6 or len(kinds) < len(DEFECTS):
-        raise Refused("too few replies are left for 15 marks. The maintainer decides how to go on")
+        raise Refused("too few slots are left for 15 marks. The maintainer decides how to go on")
 
     def shuffled(some):
         return sorted(some, key=lambda _: rng.random())
@@ -128,7 +128,7 @@ class Test:
         self.table, self.states = draw.open_results(self.keys_folder, self.out, self.allow_lost)
         self.there = draw.slots_by_key(self.table, self.states)
         self.own = self.keys_folder / "maintainer"
-        # The cases that lost both replies. There is nothing left to mark.
+        # The cases that lost both slots. The grader left no mark there.
         self.gone = frozenset(case for case in CASES if not any((case, arm, 1) in self.there for arm in ARMS))
 
     def drawn(self):
@@ -647,7 +647,7 @@ def report(test, skip=frozenset(), number=ROUND):
              *score.view_lines(test.keys_folder, test.out),
              f"- **The check of {len(differ)} marks:** {sum(line['differs'] for line in differ)} differ. "
              + ("The grading was redone by hand." if redone else "The grading stands."),
-             *[f"- **Both replies to a case are lost:** {', '.join(sorted(test.gone))}. None of the marks stands there."] * bool(test.gone),
+             *[f"- **Both slots of a case are lost:** {', '.join(sorted(test.gone))}. None of the marks stands there."] * bool(test.gone),
              "- **Texts with an instruction to the grader:** "
              f"{sum(bool((r['answer'] or {}).get('instruction_found')) for r in grades if r['state'] == 'sound')} gradings", "",
              *reliance_lines(f, items, runs, words), *result_lines(f, number == 2), "## Every measure for both arms", "",
