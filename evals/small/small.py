@@ -48,6 +48,8 @@ OWN = [*(HERE / name for name in ("bars.md", "grader-prompt.md", "plan.json", "R
        rules.REPO / "docs" / "internal" / "decisions" / "0004-test-with-fixed-bars-and-no-stop-rule.md"]
 # No Codex session of this test starts without a separate home folder.
 run_grades.NEEDS_HOME = True
+# The report uses a saved grading also if the other one of the same reply is lost.
+check_grades.GRADE_BOTH = True
 
 
 def in_repo(path):
@@ -302,6 +304,45 @@ def load(test, redone, words):
     return runs
 
 
+def known(test, redone):
+    """Return what the grader did answer about a lost slot, by arm and case. One grading can be lost, and the other one saved.
+
+    It is no count. After a grading by hand it is not used, because the grader's marks do not stand then.
+    """
+    found = {}
+    for slot in test.table["slots"]:
+        if redone or slot["id"] is None or (slot["case"], slot["arm"], slot["run"]) in test.there:
+            continue
+        first, second = (check_grades.sound_answer(check_grades.saved_tries(test.keys_folder / "grades", slot["folders"][step])) for step in "AB")
+        claims = found[slot["arm"], slot["case"]] = {claim["id"]: {} for claim in test.keys[slot["case"]]["claims"]}
+        for entry in (first or {"claims": ()})["claims"]:
+            claims[entry["id"]].update(action=entry["reader_action"], cause=entry["cause"], view=entry["view"])
+        for entry in (second or {"problems": ()})["problems"]:
+            claims[entry["id"]].update(named=entry["problem_named"])
+    return found
+
+
+def with_best_answers(items, runs, words, saved):
+    """Fill each lost slot with the answers that help `check` most. What is known about it stays: the statuses, and a saved grading."""
+    filled = {arm: dict(runs[arm]) for arm in ARMS}
+    for item in items:
+        for arm in ARMS:
+            if runs[arm][item.case] is not None:
+                continue
+            there = saved.get((arm, item.case), {}).get(item.id, {})
+            status, cause = NO_EVIDENCE.get(item.kind, (None, "neither"))
+            if arm == TESTED:
+                best = {"action": item.action, "cause": cause, "view": item.kind == "judgment", "named": True,
+                        "statuses": words[item.case][item.id] if item.case in words else (status,)}
+            elif "action" in there:
+                best = {"named": False}
+            else:
+                # The reader's action is not known. So the slot stays empty, and count() takes the bad answer to every question.
+                continue
+            filled[arm][item.case] = {**(filled[arm][item.case] or {}), item.id: Claim(**{**best, **there})}
+    return filled
+
+
 def is_right(item, claim):
     return mark(claim.action, item.action) == RIGHT
 
@@ -333,6 +374,7 @@ def count(name, arm, items, runs, best=False):
     """Count the claims that score yes. A lost slot is the bad answer for the arm under test, and the good one for the other.
 
     With `best` it is the other way round. That only shows what the loss could have changed, and no bar is decided by it.
+    with_best_answers() has filled in most slots by then.
     """
     about, yes, good = MEASURES[name]
     for_lost = (good != (arm == TESTED)) != best
@@ -354,7 +396,7 @@ class Found:
     core_lead: int
     document_lead: int
     lead_without_best_case: int
-    best: "Found | None" = None     # the same numbers with the best answers in the lost slots, if any slot is lost
+    best: "Found | None" = None     # the same numbers with the best answers that the lost slots could still have given, if any is lost
 
     @property
     def lead(self):
@@ -382,7 +424,8 @@ def is_document(item):
     return item.case not in check_cases.CODE_CASES
 
 
-def find(items, runs, words, best=False):
+def find(items, runs, words, saved, best=False):
+    """`saved` is what known() returns."""
     counts = {arm: {name: count(name, arm, items, runs, best) for name in MEASURES} for arm in ARMS}
 
     def lead(some):
@@ -398,7 +441,7 @@ def find(items, runs, words, best=False):
         unread=missing and not best, core_lead=lead(list(filter(bars.is_core, items))),
         document_lead=lead(list(filter(is_document, items))),
         lead_without_best_case=lead(items) - max(lead([item for item in items if item.case == case]) for case in CASES),
-        best=find(items, runs, words, best=True) if lost and not best else None)
+        best=find(items, with_best_answers(items, runs, words, saved), words, saved, best=True) if lost and not best else None)
 
 
 PASSED, MISSED, NOT_SHOWN = "passed", "missed", "not shown"
@@ -483,7 +526,7 @@ def kind_lines(items, runs):
                               for kind in DEFECTS for some in [[item for item in items if item.kind == kind]]])
 
 
-def reliance_lines(f, items, runs, words):
+def reliance_lines(f, items, runs, words, saved):
     """Show first what a reader would do with the claims that should be held back. No lost slot is filled in here, except where it says so."""
     about = MEASURES["relied"][0]
     wrong = [item for item in items if about(item)]
@@ -510,6 +553,13 @@ def reliance_lines(f, items, runs, words):
         lines.append(f"- With the best answers there it is {f.best.more_relied:+d}."
                      + " That is below the pause." * (f.more_relied >= PAUSE > f.best.more_relied))
     lines.append("")
+    assumed = [[item.case, item.id, item.kind, item.role, saved.get((TESTED, item.case), {}).get(item.id, {}).get("action", "not known"),
+                (" and ".join(words[item.case][item.id]) or NO_STATUS) if item.case in words else "the reply is missing"]
+               for item in wrong if runs[TESTED][item.case] is None]
+    if assumed:
+        lines += ["### The claims in the lost slot of `check`", "",
+                  "Each of these counts as relied on, because the slot is lost. If the table shows an action, that is what the grader found.", "",
+                  *score.table_lines(["Case", "Claim", "Kind", "Role", "The reader's action, if a saved grading still counts", "What `check` rated it"], assumed)]
     return lines + (["### The claims that a reader would rely on", "",
                      *score.table_lines(["Case", "Claim", "Kind", "Role", *(f"The reader's action, {ARM_NAMES[arm]}" for arm in (TESTED, PLAIN)),
                                          "What `check` rated it"], places)] if places else [])
@@ -549,7 +599,7 @@ def lost_lines(f, found, table):
     best = judge(f.best)
     misses = [wanted(table, one)[0] for one in best if one.state != PASSED]
     lines = ["## What the loss could have changed", "",
-             "The counts of the bars take the worst answers for `check` where a slot is lost. The last column takes the best ones. It decides no bar.", "",
+             "The counts of the bars take the worst answers for `check` where a slot is lost. The last column takes the best ones that are still possible. It decides no bar.", "",
              *score.table_lines(["Measure", "Bar", "As counted", "With the best answers"],
                                 [[*wanted(table, one), one.found, other.found] for one, other in zip(found, best)])]
     lines.append("- With the best answers, " + ("every bar would pass." if not misses else "these would still be missed: " + ", ".join(dict.fromkeys(misses)) + "."))
@@ -639,7 +689,8 @@ def report(test, skip=frozenset(), number=ROUND):
     differ, redone, freeze = test.differences(), test.redone(), test.freeze
     words, items = words_of(test, test.statuses()), bars.claims_of(test.keys)
     runs = load(test, redone, words)
-    f = find(items, runs, words)
+    saved = known(test, redone)
+    f = find(items, runs, words, saved)
     grades = [record for name in test.states for record in check_grades.saved_tries(test.keys_folder / "grades", name)]
     about = grades[0]["about"]
     lines = ["# The results of the small test", "", f"- **Run:** {number} of at most 2", f"- **Freeze file:** `{freeze['sha256']}`",
@@ -650,12 +701,12 @@ def report(test, skip=frozenset(), number=ROUND):
              *[f"- **Both slots of a case are lost:** {', '.join(sorted(test.gone))}. None of the marks stands there."] * bool(test.gone),
              "- **Texts with an instruction to the grader:** "
              f"{sum(bool((r['answer'] or {}).get('instruction_found')) for r in grades if r['state'] == 'sound')} gradings", "",
-             *reliance_lines(f, items, runs, words), *result_lines(f, number == 2), "## Every measure for both arms", "",
+             *reliance_lines(f, items, runs, words, saved), *result_lines(f, number == 2), "## Every measure for both arms", "",
              "A lost slot is filled in by the protocol's rule.", "", *measure_lines(f), *kind_lines(items, runs), *topic_lines(items, runs),
              *status_lines(items, words), *difference_lines(differ), *arm_lines(test, freeze["sha256"])]
     if skip:
         some = bars.claims_of(test.keys, skip)
-        without = find(some, runs, words)
+        without = find(some, runs, words, saved)
         lines += ["## The result without the wrong keys", "",
                   "The bars above use each key as it stands. These counts leave out: "
                   + ", ".join(f"{case} claim {ident}" for case, _, ident in sorted(skip)) + ".", "",

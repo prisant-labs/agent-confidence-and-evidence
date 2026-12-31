@@ -44,8 +44,8 @@ def pick_and_keep(question, options, ask):
     """Say what a letter means before it is saved, because nobody can change an answer later."""
     while True:
         given = pick(question, options, ask)
-        # A "y" or an "n" could mean "keep it" here, so no letter is taken as a new answer.
-        if not ask(f"  You chose: {'yes' if given is True else 'no' if given is False else given}. {KEEP} ").strip():
+        # A "y" or an "n" could mean "keep it" here, so no letter is taken as a new answer. A blank is no Enter either.
+        if not ask(f"  You chose: {'yes' if given is True else 'no' if given is False else given}. {KEEP} ").strip("\r\n"):
             return given
 
 
