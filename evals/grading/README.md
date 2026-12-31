@@ -97,7 +97,7 @@ After each session, the script reads the events and the host's own log. A gradin
 | The script died before the session came to its end | No. The same command asks again |
 | The script died, and the session still came to its end | The answer is checked and counts |
 
-**A miscount is no broken rule.** The prompts ask for at most 10 words in a quote and 40 in a statement. The script fails an answer only above 20 and 60, because a grader miscounts by a word and does it again in the retry. The words of each quote must still stand in the output. The script ignores asterisks, underscores and backticks there. It reads curly, low and angled quotation marks as straight ones, and every dash and the minus sign as a hyphen. A label and a statement must stand there letter for letter.
+**A miscount is no broken rule.** The prompts ask for at most 10 words in a quote and 40 in a statement. The script fails an answer only above 20 and 60, because a grader miscounts by a word and does it again in the retry. The words of each quote must still stand in the output. The script ignores asterisks, underscores and backticks there. It reads curly, low and angled quotation marks as straight ones, and the usual dashes and the minus sign as a hyphen. A label and a statement must stand there letter for letter.
 
 ## What the check of author b's cases costs
 
