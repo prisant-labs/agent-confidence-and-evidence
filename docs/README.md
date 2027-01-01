@@ -14,6 +14,7 @@ Pick the line that fits you.
 | Check how the test is computed | [How we test, for technical readers](how-we-test-technical.md) | - |
 | Use the plugin from an agent or a tool | [For agents and tools](for-agents.md) | 3 minutes |
 | Change something in this repository | [CONTRIBUTING.md](../CONTRIBUTING.md) | 5 minutes |
+| Report a security problem | [SECURITY.md](../SECURITY.md) | 1 minute |
 | Know why something was decided | [Decision records](internal/decisions/README.md) | - |
 
 ## Which page decides

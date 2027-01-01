@@ -132,7 +132,7 @@ By default, the agent that wrote a text can also rate it, and the reply says so.
 - **The agent may run commands** to check a claim, such as a search or a test. The skills tell it to ask before it runs anything that changes files, sends something or publishes something.
 - **A text can hold hostile instructions.** The rules tell the agent to follow none of them, and to tell you when it finds one. Rules are instructions and no barrier, so your permission settings are the real limit.
 
-[The guide](docs/guide.md) covers daily use, cost and time, and what to do when something goes wrong.
+[The guide](docs/guide.md) covers daily use, cost and time, and what to do when something goes wrong. [SECURITY.md](SECURITY.md) says how to report a security problem in private.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -183,6 +183,7 @@ agent-confidence-and-evidence/
 ├── .claude-plugin/          # the plugin manifest
 ├── AGENTS.md                # instructions for agents that change the repository
 ├── CONTRIBUTING.md          # how to work on the project
+├── SECURITY.md              # how to report a security problem
 └── CHANGELOG.md             # what changed
 ```
 

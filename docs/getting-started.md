@@ -11,8 +11,6 @@ You will run `check` on a short invented memo, read the answer, and then try it 
 git clone https://github.com/prisant-labs/agent-confidence-and-evidence.git
 ```
 
-The repository is private for now, so the command works only for people who have access.
-
 ## 1. Copy the example
 
 Copy the folder `docs/examples/evening-opening` to a place outside the repository, such as your desktop. Our own replies lie inside the repository. In a separate copy, the skill has only the memo and its sources in front of it.
