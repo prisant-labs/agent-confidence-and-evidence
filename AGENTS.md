@@ -46,6 +46,7 @@ Run the four suites one after another. They can fail when they run side by side.
 
 - Write commit messages in the conventional form: `feat:`, `fix:`, `docs:`, `chore:`.
 - Never commit a password, a key or an `.env` file.
+- `main` is protected, so every change needs a pull request.
 - Claim nothing about the quality of the ratings that no test has shown.
 - Never edit a reply in `docs/examples/results/`. Run the skill again instead.
 

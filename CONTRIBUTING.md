@@ -62,3 +62,4 @@ python evals/small/small.py files --frozen FREEZE_FILE
 - Write commit messages in the conventional form: `feat:`, `fix:`, `docs:` or `chore:`.
 - A choice that is hard to undo gets a [decision record](docs/internal/decisions/README.md).
 - Never commit a password, a key or an `.env` file.
+- `main` is protected. Every change goes through a pull request, and nobody can force-push to it.
