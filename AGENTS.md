@@ -40,7 +40,7 @@ Run every command from the root of the repository.
 | `python evals/runner/selftest_batch.py` | The same |
 | `python evals/grading/selftest_grading.py` | The same |
 
-Run the four suites one after another. They can fail when they run side by side. Together they take about two minutes and cost nothing.
+Run the four suites one after another. They can fail when they run side by side. Together they take about two minutes and cost nothing. GitHub runs them too, for every pull request.
 
 ## Rules
 
