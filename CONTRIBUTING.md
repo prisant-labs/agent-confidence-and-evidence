@@ -5,7 +5,7 @@ This page is for people who change the repository. An agent also reads [AGENTS.m
 ## Set up
 
 1. Clone the repository.
-2. Install Python 3.11 or later. The test scripts use nothing beyond the standard library. We run them on Windows. On Linux, two checks of `selftest_batch.py` are known to fail at times.
+2. Install Python 3.11 or later. The test scripts use nothing beyond the standard library. We run them on Windows. In our one run on Linux, two checks of `selftest_batch.py` failed.
 3. Install Claude Code to try the skills. The test also needs Codex, to write and check cases and to grade replies.
 
 To try a changed skill, start Claude Code in another folder with `claude --plugin-dir PATH`, where `PATH` is your clone.

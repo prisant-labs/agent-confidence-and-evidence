@@ -18,8 +18,8 @@ concurrency:
 jobs:
   suite:
     name: ${{ matrix.suite }}
-    # The maintainer runs the test on Windows. On Linux the lock of a batch can
-    # outlast it for a moment, so two checks of selftest_batch.py fail there.
+    # The maintainer runs the test on Windows. In the one run on Linux, two checks
+    # of selftest_batch.py failed, probably because a lock outlasted its batch.
     runs-on: windows-latest
     timeout-minutes: 15
     strategy:

@@ -95,7 +95,7 @@ A run uses your normal allowance. These are our five example runs, with the mode
 
 These sessions loaded nothing but this plugin. The first run again, in a session with many other plugins and tools, cost $0.59 and took 58 seconds. A longer text, more sources, the web, `--fresh` and `--deep` also add to the cost. `--deep` looks for several independent sources. We have not measured by how much. We have not published the records behind these figures.
 
-**A longer document costs more.** In a trial on 2027-01-02, `annotate` marked three invented documents of about 660 to 1,540 words, twice each. A run took two and a half to four and a half minutes, and its price was $0.70 to $0.97. Each copy had about three to four times as many words as its document.
+**A longer document costs more.** In a trial on 2027-01-02, `annotate` marked three invented documents of about 660 to 1,540 words, twice each. A run took two and a half to four and a half minutes, and its price was $0.70 to $0.97. Each copy had about two and a half to four times as many words as its document.
 
 ## When something goes wrong
 
