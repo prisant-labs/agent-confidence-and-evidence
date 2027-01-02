@@ -1,29 +1,30 @@
-**LOOK HERE · Low · inferred · sample: "Most of our members want evening opening."**
+**This claim is not supported well enough for the trustees to rely on.** It rests on 31 members out of 1,150 who chose to write in.
 
-**Scope:** I read this as more than half of the museum's 1,150 members, as of the memo's date, 14 December 2026.
+What would settle it is an answer from all members, or from a properly random sample of them. A count showing that half or more do not want evening opening would disprove it.
 
-**What would settle it:** A yes from at least 576 of the 1,150 members would confirm it. If 575 or more did not say yes when all were asked, that would disprove it.
+```text
+LOOK HERE · Low · inferred · sample: "Most of our members want evening opening."
+Checked: memo.md, line 13, which gives no source for the claim. member-survey.md: the October 2026
+  newsletter went to all 1,150 members and drew 38 replies, 31 of them yes. That is 82% of replies,
+  but 2.7% of members. trial-visitors.csv: 212 trial visitors, with nothing to show who was a member.
+  A text search of the folder found no other member evidence. All read 2027-01-02.
+Against: nothing shows that most members do not want it. But 1,112 members (97%) did not reply, and
+  the line invited people to write in, which favours those who are keen. "No" and "I do not mind"
+  were counted together (7), so clear opposition is unknown. door-counter.xlsx would not open as a
+  workbook, so I could not search it.
+Gap: the views of the members who did not reply. The 38 chose themselves and are not a random sample.
+Narrowest wording: "Of the 38 members who replied to our October 2026 newsletter, 31 said they would
+  like evening opening. The other 1,112 members did not reply."
+Would change it: raise it with a documented simple random sample of members. For example, draw 200,
+  contact each one, and get at least 115 yes answers, counting anyone who does not answer as not a yes.
+  A yes from at least 576 of the 1,150 would confirm it. A weak yes share in a random sample would
+  count against it, and 575 or more members saying they do not want it would disprove it.
+Before acting: do not tell the trustees that most members want this. Use the narrowest wording,
+  or ask a random sample first.
+```
 
-**Checked (all on 2026-12-30):**
-- `member-survey.md` is the only file here that bears on the claim. The October 2026 newsletter went to all 1,150 members, and 38 replies came back. Of those, 31 said yes and 7 said "No, or I do not mind".
-- That is 82% of the replies, but 2.7% of the members.
-- `memo.md` states the claim and names no source for it.
-- `trial-visitors.csv` counts visitors, but does not say who was a member. `rota.csv` and `accounts-2025.md` say nothing about members' wishes.
-- `door-counter.xlsx` is damaged, and I could not open it as a spreadsheet. A door count would not show what members want, so this does not affect the rating.
+**Before the trustees decide:**
+- **Ask about the actual proposal.** The newsletter asked about opening "in the evening", not every Thursday. A new survey should name the day and hours, and separate "no" from "I do not mind".
+- **Correct another line in the memo.** It says visitor numbers "grew every week", but `trial-visitors.csv` shows 41, 58, 47 and 66, so they fell in the third week.
 
-**Against:** I found nothing that shows most members don't want evening opening. But there are specific reasons not to stretch the survey to all members:
-- About 97% of the members did not reply.
-- People chose for themselves whether to write in, which favours those who are keen.
-- The question, "Would you like us to open in the evening? Write and tell us!", invites a yes.
-- It did not mention Thursdays, opening hours or how often.
-
-**Gap:** Nobody knows what the members who did not reply want. The claim may still be true.
-
-**Narrowest wording:** "In October 2026 we asked all 1,150 members about evening opening in the newsletter. We had 38 replies, and 31 of them said yes."
-
-**Would change it:**
-- **Raise it to High:** Draw at least 100 members at random from the full list, ask a neutral question, and chase replies. Count anyone who doesn't answer as not a yes. With 100 drawn, you need at least 61 yes answers. With 200, you need at least 115.
-- **Raise it to Confirmed:** Get a yes from at least 576 members.
-- **Lower it to Disproved:** Ask all the members, and find that at most 575 say yes. A random sample with a clear minority saying yes would count against the claim, but would not disprove it.
-
-**Before acting:** The trustees should not treat this sentence as evidence of majority support. Replace it in the memo with the narrower wording. If majority support matters to the decision, run the random sample first, and ask about Thursdays from 17:00 to 20:00, since that is the actual proposal.
+I did not use the web or change any files.
