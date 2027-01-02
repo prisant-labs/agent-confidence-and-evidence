@@ -39,6 +39,7 @@ python evals/small/small.py files --frozen FREEZE_FILE
 - The validator passes with two warnings, about the root `CLAUDE.md` and a missing icon. It also advises an install line in the README, which has to wait for a marketplace.
 - Run the four Python suites one after another. They measure time limits, so they can fail when they run side by side.
 - They need no model and cost nothing.
+- GitHub runs the four suites on Windows for every pull request. The file is [`self-tests.yml`](.github/workflows/self-tests.yml).
 - For a change to pages alone, the first check is enough. Also open each link that you changed.
 
 ## Change a skill

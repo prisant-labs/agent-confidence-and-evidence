@@ -888,7 +888,8 @@ def the_first_steps_know_the_plan(root):
                            (("--codex-home", Path.home() / ".codex"), "ordinary")):
             if part == "ordinary" and not (Path.home() / ".codex").is_dir():
                 continue
-            code, text = command(*step, "--frozen", world.freeze_file, *home)
+            # A computer without Codex runs this too. No session starts, so any program can stand in.
+            code, text = command(*step, "--frozen", world.freeze_file, "--codex", sys.executable, *home)
             expect(code == 1 and part in text, (step[0], home, text))
     # Another key list stops the grading before any session.
     rules.write_json(world.keys / slots.HASH_LIST, {**held, "more": 1})
