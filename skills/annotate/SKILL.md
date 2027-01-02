@@ -57,7 +57,7 @@ Never deliver a mark without its entry, because the reason stands there.
 - **Two claims in one sentence:** mark each one where it ends. If they share their last words, put each mark after the word that sets its claim apart: "It is faster [C2: Low] and cheaper [C3: Medium] than the old one."
 - **A repeated claim:** use the same number at each of its marks.
 - **In a table or a list:** keep the mark inside the cell or the item.
-- **At a link, bold text, a quotation or inline code:** put the mark after the closing symbol, never inside. If you rated only that somebody said it, put the mark after the words that name the speaker.
+- **At a link, bold text, a quotation or inline code:** put the mark after the closing symbol, never inside. For words in quotation marks, where you rated only that they were said, put the mark after the words that name the speaker. Any other claim keeps its mark at its end, even if it reports what people said.
 - **In a heading or a code block:** change nothing there. Put the mark on its own line below, with a blank line on each side. Inside a list item or a block quote, give that line the same indent or `>` as the block. A changed heading would break the links to it.
 - **In front matter, a comment or a table of contents:** add no mark. If the claim stands nowhere else, list it as not rated, and say why. A reader of the finished page cannot see a comment. So for a claim in a comment, the copy gives only the count and the word "comment", and your reply names the claim.
 
