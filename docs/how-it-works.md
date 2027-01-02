@@ -1,6 +1,6 @@
 # How the plugin works, for technical readers
 
-**In short:** The plugin is three Markdown instruction files and one shared page of rules. It has no code, no server, no hooks and no settings. The agent reads the rules, looks for evidence with its own tools, and picks a status from a fixed list of rules. The text of a claim never counts as evidence for itself.
+**In short:** The plugin is three Markdown instruction files and one shared page of rules. It has no code, no server, no hooks and no settings. The agent reads the rules, looks for evidence with its own tools, and picks one of eight statuses by fixed rules. The text of a claim never counts as evidence for itself.
 
 This page explains the design and its reasons. [The reference](reference.md) lists the options and output forms.
 
@@ -38,7 +38,7 @@ flowchart LR
 3. **It splits compound claims and picks.** The main test for a pick is one question: if this claim were false, would the conclusion change? The strongest other factual claim of each section is added.
 4. **It looks for evidence before it rates.** It begins with the sources that the text names. The files around the text, the conversation and the web follow.
 5. **It takes each claim through seven rules, in order.** The first one that fits gives the status.
-6. **It then decides on "Look here".** This needs a status that leaves doubt, and a decision that would change if the claim were false.
+6. **It then decides on "Look here".** A claim that is Disproved, Low, Source unavailable or Check failed gets it if a decision depends on the claim. A Medium claim gets it if the decision turns on the missing part.
 7. **It writes the list,** the worst first, and names what it did not rate.
 
 `annotate` replaces the last step with a copy and then compares the copy with the original. `investigate` skips the picking, and searches for evidence against the claim as hard as for it.
@@ -74,7 +74,7 @@ By default, the agent that wrote a text also rates it, and says so. With `--fres
 - **From `investigate`, it gets** a brief about the one claim.
 - **Its limits are:** change nothing, send nothing, and start no other agent.
 - **It never gets** the reasoning behind the text, earlier ratings or an expected result.
-- **It returns** one block with fixed fields for each claim. The first agent turns the blocks into the usual output.
+- **It returns** one block with fixed fields for each claim. With `investigate --plan`, it returns a plan. The first agent turns the blocks into the usual output.
 - **It earns credit only if it started without the history** and returned usable blocks. Otherwise the output says that the separate check did not happen.
 
 In Claude Code, this is an ordinary subagent. A fork is wrong here, because it copies the conversation. In Codex, the skill sets `fork_turns` to `none`, or `fork_context` to `false`, whichever the tool offers.

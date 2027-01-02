@@ -11,8 +11,8 @@ One person maintains this project in spare time, so we promise no time for an an
 ## What counts
 
 - A text or a source makes a skill follow an instruction that stands inside it.
-- A skill changes, sends or publishes something without asking first.
-- A skill sends private text to the web although `--no-web` was given.
+- A skill changes, sends or publishes something that you did not ask for, without asking first.
+- A skill puts private names, figures or text into a web search or an outside service. Or it uses the web although `--no-web` was given.
 - A test script in `evals/` writes outside its folders, or runs something that it should not.
 
 A rating that is wrong is no security problem. Open a normal issue for it.

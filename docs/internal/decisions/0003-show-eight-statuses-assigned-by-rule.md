@@ -50,6 +50,8 @@ Confirmed, Disproved, High, Medium and Low also name a basis, which is how the c
 
 The test of the first release includes a version of the checking skill with no level words. If that version does as well, the visible levels have not earned their place. The test also reports how often repeated runs give the same claim the same status.
 
+**Note of 2027-01-02:** [Record 0006](0006-test-check-first-with-one-reply-for-each-case.md) set this larger test aside. The small test that runs first cannot show whether the level words help, or how much repeated runs differ.
+
 ## Pros and Cons of the Options
 
 ### Eight statuses, assigned by rule and shown from the first release

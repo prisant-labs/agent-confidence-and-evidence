@@ -23,7 +23,7 @@ check report.md                a file
 check report.md --top 3        only the three claims that matter most
 ```
 
-You can also ask in plain words, such as "how sure are you about that?". Claude may then start the skill by itself. If it does not, type the command.
+You can also ask in plain words, such as "how sure are you about that?". Claude may then start the skill by itself. If it does not, type the command. In a trial on 2027-01-02, two AI writers made up 60 requests. Each request opened a new session of Claude Code, with no other plugin. `check` started for 27 of the 30 requests that asked how far to trust something. It started for none of the 30 others. The three misses were short everyday claims, such as a tip from a neighbour. With many other skills installed, it may start less often.
 
 **What to do with the answer:**
 
@@ -93,7 +93,9 @@ A run uses your normal allowance. These are our five example runs, with the mode
 | `check`, a coding agent's report with three files | 45 seconds | $0.22 |
 | `investigate --plan`, one claim | 23 seconds | $0.17 |
 
-These sessions loaded nothing but this plugin. The first run again, in a session with many other plugins and tools, cost $0.59 and took 58 seconds. A longer text, more sources, the web, `--fresh` and `--deep` also add to the cost. `--deep` looks for several independent sources. We have not measured by how much.
+These sessions loaded nothing but this plugin. The first run again, in a session with many other plugins and tools, cost $0.59 and took 58 seconds. A longer text, more sources, the web, `--fresh` and `--deep` also add to the cost. `--deep` looks for several independent sources. We have not measured by how much. We have not published the records behind these figures.
+
+**A longer document costs more.** In a trial on 2027-01-02, `annotate` marked three invented documents of about 660 to 1,540 words, twice each. A run took two and a half to four and a half minutes, and its price was $0.70 to $0.97. Each copy had about three to four times as many words as its document.
 
 ## When something goes wrong
 
