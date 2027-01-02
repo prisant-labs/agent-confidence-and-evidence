@@ -5,7 +5,7 @@
 | [A memo for a decision](#a-memo-for-a-decision) | All three skills on one page of text, and all eight statuses |
 | [A coding agent's report](#a-coding-agents-report) | `check` on "it is done", and a plan by `investigate` |
 
-**Everything in the texts is invented. The replies are real.** Each request on this page ran once on 2026-12-30, in Claude Code with the model `claude-opus-5-6`, no personal settings and the web off. Nobody edited what came back. After these runs, `check` got one more sentence, which tells it to ask before it runs anything that changes files. On 2027-01-02, `annotate` and `investigate` got clearer rules for special cases, such as code inside a list and a brief for another agent. We wrote the texts with mistakes in them. So the examples show what a reply looks like, and they do not show how often a reply is right. [How we test](../how-we-test.md) covers that question, and the answer is not known yet.
+**Everything in the texts is invented. The replies are real.** Each request on this page ran once, in Claude Code with the model `claude-opus-5-6`, no personal settings and the web off. Nobody edited what came back. The two requests for `check` ran on 2026-12-30. After that, `check` got one more sentence, which tells it to ask before it runs anything that changes files. The requests for `annotate` and `investigate` ran on 2027-01-02, after a change to both skills. We wrote the texts with mistakes in them. So the examples show what a reply looks like, and they do not show how often a reply is right. [How we test](../how-we-test.md) covers that question, and the answer is not known yet.
 
 ## A memo for a decision
 
@@ -55,11 +55,11 @@ The request was `/agent-confidence-and-evidence:annotate memo.md --no-web`. The 
 The reason for each mark stands at the end of the copy, under the same number:
 
 > - **C4 · LOOK HERE · Disproved · observed:** "The number of visitors grew every week."
->     - **Checked:** trial-visitors.csv shows 41, 58, 47 and 66 visitors, so the number fell from 58 to 47 in the third week (counted 2026-12-30).
->     - **Safer wording:** "The number of visitors rose from 41 on the first evening to 66 on the last, with a dip to 47 in the third week."
->     - **Next:** correct this sentence, and do not rely on steady growth when you decide.
+>     - **Checked:** trial-visitors.csv shows 41, 58, 47 and 66 visitors, so the third week fell by 11 (read 2027-01-02).
+>     - **Safer wording:** "The number of visitors rose from 41 in the first week to 66 in the fourth, with a dip in the third."
+>     - **Next:** do not rely on steady growth when you decide.
 
-**How to use it.** Send the copy when readers should see the evidence beside the text. The skill does not correct mistakes, so correct the memo yourself first. Read [its reply in the chat](results/annotate-reply.md) too. Here it warns that the copy repeats pay rates and other details that the memo leaves out.
+**How to use it.** Send the copy when readers should see the evidence beside the text. The skill does not correct mistakes, so correct the memo yourself first. Read [its reply in the chat](results/annotate-reply.md) too. Here it warns that the copy repeats survey replies, yearly totals and other figures that the memo leaves out.
 
 ### `investigate`: one claim in depth
 
@@ -72,10 +72,10 @@ The request was:
 [The reply](results/investigate-reply.md) again rates the claim Low. It adds what you need to settle the matter:
 
 - **What the evidence supports:** 38 members replied, and 31 of them said yes.
-- **What would raise the rating:** a neutral question to at least 100 members drawn at random. At least 61 of the 100 must say yes.
-- **What to do before the decision:** do not treat the sentence as evidence that most members agree.
+- **What would raise the rating:** an answer from members drawn at random. For example, at least 115 of 200 must say yes.
+- **What to do before the decision:** do not tell the trustees that most members want this.
 
-**How to use it.** Take the one claim that worries you most. Low does not mean false. The reply says that the claim "may still be true", because nobody knows what the other members want.
+**How to use it.** Take the one claim that worries you most. Low does not mean false. The reply says that "nothing shows that most members do not want it", because 97% of them did not answer.
 
 ## A coding agent's report
 
@@ -112,21 +112,20 @@ Nobody can check today whether the complaints will end. So the request asks for 
 
 [The reply](results/code-plan-reply.md) gives no rating. It has six steps for a person, and says what each result would mean. These points stand out:
 
-- **The cheapest first step:** open the complaints, and look for one that this change would not fix.
+- **The cheapest first step:** ask the treasurer whether the members' bills come from the monthly report, which still uses the old rule.
 - **The ceiling:** Medium, because the claim is about the future.
-- **A question for whoever sends the bills:** do the members' amounts come from the changed code, or from the old report?
+- **The step after the release:** count the complaints again after one full month.
 
 **How to use it.** Do the first steps yourself, or hand them to someone. Add `--for agent` if another agent will do the work.
 
 ## Two runs can differ
 
-`check` and `annotate` read the same memo in separate sessions. They agreed on the status of every claim, but not on everything else:
+`check` and `annotate` read the same memo in separate sessions. Both found 12 claims, and they agreed on the status of every one. They did not agree on everything else:
 
-- `check` counted 12 claims, and `annotate` counted 11. Only `check` split the sentence about staff in two.
 - `annotate` marked the claim about the door counter "look here", and `check` did not. The rules leave room there, because it is not plain that the decision hangs on that claim.
 - `check` called the survey claim "sourced", and `annotate` called it "inferred". Both words say how a claim is known. Neither changed the status here.
 
-Later on the same day, we followed the steps below in a session with many other plugins and personal settings. That run of `check` marked the same five claims "look here". It rated "cost 189 euros in total" as High, where our first run said Medium. The other statuses were the same. That reply is not published here.
+On 2026-12-30, we also followed the steps below in a session with many other plugins and personal settings. That run of `check` marked the same five claims "look here" as the published reply. It rated "cost 189 euros in total" as High, where our first run said Medium. The other statuses were the same. That reply is not published here.
 
 So treat a reply as a careful second reader, and not as a measurement.
 

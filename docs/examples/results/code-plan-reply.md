@@ -1,43 +1,46 @@
-# Plan: check "This change will end the complaints."
+# Plan: "This change will end the complaints."
 
-I haven't run this plan, and it gives no rating. It is written for a person and needs no web access.
+This is a plan for a person. I haven't run any of it, and it gives no rating. I only read the four files in `work`, on 2027-01-02.
 
-**The claim:** it is in `handoff.md:9`. I read "this change" as the new rule in `late_fees.py`, and "the complaints" as the roughly 40 about weekend fees "last month". The note has no date, so confirm which month. I read "end" as no more weekend-fee complaints, not just fewer.
+**Scope I assumed:** "the complaints" are the weekend-fee complaints that `handoff.md` line 9 attributes to about 40 members last month. "End" means no more of them once the change is live. The handoff gives no date for "last month" and no deadline for "end".
 
 ## The four things
 
-1. **What would raise the status:** the complaints are nearly all about being charged for Saturdays and Sundays, and the new rule reaches the amount members are actually charged.
-2. **What would lower it:** some complaints have a cause this change leaves alone, such as holidays, past charges or the fee itself. It would also be lower if members are still charged by the old rule.
-3. **The ceiling:** Medium. The claim is a forecast, and no check today can show what members will do after the release.
-4. **The cheapest first step:** open the complaints and look for one that this change would not fix.
+1. **What would raise the status:** the complaint records show that nearly all the complaints are about being charged for Saturdays and Sundays, and the amounts members are asked to pay come from the new `fee()`.
+2. **What would lower it:** either of these:
+   - A real share of the complaints is about something the change leaves alone, such as refunds, the daily rate or public holidays.
+   - Members are still billed by the old rule. `monthly_report.py:7` still uses the old `days_late`, so a Friday-to-Monday loan counts as 3 days there and 1 day in `fee()`.
+3. **The ceiling:** Medium. This is a forecast, and no check today can show what members will do later. Only complaint records from after the release can settle it.
+4. **The cheapest first step:** ask the treasurer step 1's question. One answer could show that the change never reaches members' bills.
 
 ## Steps
 
-1. **Get the complaints.** They are not in this folder. Ask whoever handles member messages (I don't know who that is) for "every complaint about late fees from last month, with its date, the member's words, and the loan's due and return dates".
-   - About 40 on weekend fees: the starting point holds.
-   - Far fewer, or no record: the claim loses its base.
+1. **Ask the treasurer:** "Is the amount a member is asked to pay ever taken from the monthly report?" I don't know who this is, only that the report is written for that role.
+   - **Yes:** members can still be charged for weekends, which counts strongly against the claim.
+   - **No:** ask where the amount does come from, and check that it uses `fee()` in `late_fees.py:19`.
 
-2. **Sort each complaint by cause.**
-   - **Charged for a Saturday or Sunday:** supports the claim.
-   - **Charged for a public holiday:** counts against it. `late_fees.py:16` skips only Saturdays and Sundays, and the holiday test is skipped (`test_late_fees.py:19`), although the note says holidays are free.
-   - **Wants money back:** counts against it, unless refunds are planned. Nothing in these files changes past fees.
-   - **Dislikes the 50-cent rate, the $10 limit or late fees in general:** counts against it.
+2. **Get the complaints themselves.** Ask the handoff's author (the file gives no name) or whoever handles member messages for: "every late-fee complaint from the month you counted, with the due date, return date, amount charged and the member's own words."
+   - **Records arrive:** go to step 3.
+   - **Only the figure "about 40" exists:** nobody can show what the complaints were about, so the claim stays unsupported on that point.
 
-3. **Find out where members' charges come from.** Ask whoever sends the bills: "Does the amount a member sees come from `fee()` in `late_fees.py`, from `monthly_report.py`, or from somewhere else?"
-   - From `fee()`: supports the claim.
-   - From `monthly_report.py`: strongly against. Line 7 still uses the old rule, so Friday to Monday counts as three days (150 cents), not one (50 cents).
-   - From somewhere else: check that place for the old rule.
+3. **Sort every complaint into one of three groups.**
+   - **Fixed:** the member objected to paying for a Saturday or Sunday, and the new rule removes that charge.
+   - **Not fixed:** the member wants something else, such as a refund of an old fee, a lower rate or a free public holiday.
+   - **Unclear:** the record doesn't say.
 
-4. **Recalculate the weekend complaints.** For each one, compare the amount charged with what `fee()` gives for the same dates.
-   - The weekend charge disappears every time: supports the claim.
-   - Any amount stays the same: find out why, because that complaint may continue.
+   If nearly all are "fixed", that supports the claim. Several "not fixed" count against "end", even if most are fixed.
 
-5. **Check the closing days.** Ask the library manager: "Are we closed every Saturday and Sunday, and on which public holidays?"
-   - Closed every weekend: the new rule fits.
-   - Open on some weekend days, or closed on other days: the rule and the opening hours disagree, which could cause new complaints.
+4. **Recalculate the "fixed" group.** Work out each fee from its dates with `fee()`, and compare it with what the member paid.
+   - **Weekend days are gone from every fee:** the change does what those members asked.
+   - **Any fee is unchanged:** find out why. One possible cause is the 1000-cent limit, because a very late loan can cost the same under both rules.
 
-6. **Look again after the release.** Note the release date, then count weekend-fee complaints over at least one full month, and compare how many late returns spanned a weekend.
-   - One new complaint about a weekend charge made after the release: the claim is false as worded.
-   - None, with a similar number of late returns: good support for that period. It still would not prove that this change was the reason.
+5. **Check the public-holiday promise.** `handoff.md` line 5 says holidays are free now, but `open_days_late` skips only Saturdays and Sundays, and the holiday test is skipped (`test_late_fees.py:19`). Ask the author whether members have been told that holidays are free.
+   - **Yes:** expect new complaints after the next holiday.
+   - **No:** this matters only if step 3 found holiday complaints.
 
-**If you need to decide on the merge today,** do steps 1 to 3 first. They are the ones most likely to change the answer.
+6. **Count again after release.** Note the date the change goes live. After one full month, ask for the same records from the same channels.
+   - **Any complaint about a weekend charge made under the new rule:** the claim is false as worded.
+   - **None, with weekend-spanning late returns in that month:** this supports the claim for that month only.
+   - **None, but few such returns:** wait another month, because the change was hardly tested.
+
+**If you need to decide on the merge today,** do step 1 first, then step 3 on whatever records you can get.
