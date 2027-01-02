@@ -1,11 +1,11 @@
 # Your first check, in about five minutes
 
-You will run `check` on a short invented memo, read the answer, and then try it on a text of your own. You need no knowledge of code, but you do type two commands.
+You will run `check` on a short invented memo, read the answer, and then try it on a text of your own. You need no knowledge of code, but you do type three commands.
 
 ## What you need
 
 - **Claude Code,** installed and signed in. We used version 2.1.358. An older one may work, but we have not tried it.
-- **A copy of this repository on your computer.** The plugin is not in a marketplace yet, so Claude Code loads it from that copy.
+- **A copy of this repository on your computer.** The plugin is not in a marketplace yet, so Claude Code loads it from that copy. This command makes the copy, and it needs Git:
 
 ```text
 git clone https://github.com/prisant-labs/agent-confidence-and-evidence.git

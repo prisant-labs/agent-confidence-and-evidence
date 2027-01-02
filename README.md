@@ -40,7 +40,7 @@ An AI agent sounds just as sure when it is wrong as when it is right. This plugi
 
 ## 🧰 What this is
 
-`agent-confidence-and-evidence` is a plugin of three agent skills. They are written instructions, and not a program or a server. They make the agent open the sources, compare them with each important claim, and report what it found.
+`agent-confidence-and-evidence` is a plugin of three agent skills. They are written instructions, and not a program or a server. They tell the agent to open the sources, compare them with each important claim, and report what it found.
 
 Here is a coding agent's report: "The weekend bug is fixed. [...] All tests pass. [...] No other file uses the old function `days_late`, so I will delete it in the next change." This is one of the eight claims that `check` rated in it:
 
@@ -77,7 +77,7 @@ claude --plugin-dir "PATH"
 
 [Your first check](docs/getting-started.md) leads you through it in about five minutes, with a text that we supply.
 
-**Codex.** The plugin loads and each skill has run once, on a very small text on Windows. You start a skill there with a dollar sign, for example `$agent-confidence-and-evidence:check`. Codex needs a marketplace to load a plugin, and this repository does not hold one yet.
+**Codex.** The plugin loads and each skill has run once, on a very small text on Windows. You start a skill there with a dollar sign, for example `$agent-confidence-and-evidence:check`. Codex needs a marketplace to load a plugin. This repository does not hold one yet, and these pages give no steps for making your own.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

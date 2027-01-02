@@ -86,7 +86,7 @@ The highest row that fits decides.
 | If this happens | We recommend |
 |---|---|
 | Confirmed or High stands on an error, or on a claim whose source is missing or broken | Correct that rule before any real use, and test again |
-| A reply or its grading was lost, and every pass mark could have been reached with it | The maintainer decides. It never counts as a pass |
+| A pass mark is missed, but every one could have been reached with a reply or a grading that was lost | The maintainer decides. It never counts as a pass |
 | `check` finds at most 1 error more than plain | Keep `check` small, and build nothing more on its labels |
 | It finds 2 or 3 more | Test again. If this row decides and plain finds 21 or more, only the texts change, and they get harder |
 | It misses another pass mark | Test again |
@@ -100,13 +100,13 @@ The highest row that fits decides.
 - **It can miss a good tool.** Suppose that `check` truly finds 9 errors in 10, plain finds 7 in 10, and `check` makes few other mistakes. It still reaches every pass mark in only about half of all tests. If both find 3 errors in 4, it does so in about 1 test in 16.
 - **It cannot say whether the words High, Medium and Low help.** It compares the whole tool with one sentence, and never the tool with and without these words.
 - **It can miss worse advice.** Suppose that `check` lets 15 in 100 wrong claims through, and plain only 5. The pause then comes after only about 57 in 100 passes.
-- **It says nothing about `annotate` or `investigate`,** or about whether a tool starts by itself.
+- **It says nothing about `annotate` or `investigate`,** or about whether a tool starts by itself. For that, [the guide](guide.md) has the result of a small trial.
 - **It does not prove that Confirmed and High are safe.** If one error in 50 got such a label, about six tests in ten would not show it.
 - **The maintainer is no outsider.** The person who made the plugin also reads its labels.
 
 ## The full test, which is set aside
 
-Everything from here on describes the larger test. It covers all three tools, and it runs each text three times. [A decision record](internal/decisions/0006-test-check-first-with-one-reply-for-each-case.md) says why the small test comes first. Some rules hold for both tests: the six kinds of errors, how the names are taken out of the replies, and how a lost run counts. In the small test, everything stops when one way loses more than one run.
+Everything from here on describes the larger test. It covers all three tools, and it runs each text three times. [A decision record](internal/decisions/0006-test-check-first-with-one-reply-for-each-case.md) says why the small test comes first. Some rules hold for both tests: the six kinds of errors, how the names are taken out of the replies, and how a lost run counts. In the small test, everything stops when one way loses more than one run or grading.
 
 ## How the full test works
 

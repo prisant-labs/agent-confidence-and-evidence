@@ -44,14 +44,14 @@ The reader step, the test of starting, the control without levels, part 2 and th
 
 The chances assume independent claims. If both arms flag 3 defects in 4, a lead of 4 appears in about 12% of tests. If they flag 9 in 10 and 7 in 10, it appears in about 69%. If one wrong claim in 50 got Confirmed or High, 62% of tests would show none among the 24 defects.
 
-The last figure counts all bars together. With 9 in 10 against 7 in 10, `check` passes every bar in about half of all tests. With 3 in 4 for both arms, it passes in about 1 in 16. These are its assumptions:
+The next figures count all bars together. With 9 in 10 against 7 in 10, `check` passes every bar in about half of all tests. With 3 in 4 for both arms, it passes in about 1 in 16. These are its assumptions:
 
 - Both arms approve 93% of the accurate claims, and mark down every other one.
 - A claim without evidence gets the right label in 97%, a strong word in 0.5%, and another wrong answer in 2.5%.
 - A defect gets a strong word in 0.5%, whatever else happens to it.
 - Every claim is covered, no slot is lost, and all claims are independent.
 
-The pause at 2 more claims relied on has chances of its own. They count a test as passed if `check` flags at least 20 defects and leads by at least 4. The other bars are left out. A claim that is not flagged is relied on, or held back without its problem named.
+The pause at 2 more claims relied on has chances of its own. They count a test as passed if `check` flags at least 20 defects and leads by at least 4. The other bars are left out. A claim that is not flagged is relied on, or held back without its problem named. Each of the 8 claims without evidence is relied on at the same rate as a defect, and it counts too.
 
 | Flagged, `check` and Plain prompt | Relied on, `check` and Plain prompt | 1 more | 2 more | 3 more |
 |---|---|---:|---:|---:|
@@ -283,7 +283,7 @@ The review also found the gaps below, and they stay open. The rows about runs, g
 
 ## Judge it or repeat it
 
-No case exists yet, and the authors write them only after the freeze. Until then you can check the machinery. The four self-tests call no model and cost nothing. Run them one after another:
+The 12 cases are written, and the test is under way. The cases stay private until it is over, but you can check the machinery. The four self-tests call no model and cost nothing. Run them one after another:
 
 ```text
 python evals/runner/selftest.py

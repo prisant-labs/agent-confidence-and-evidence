@@ -1,6 +1,6 @@
 # agent-confidence-and-evidence
 
-This project is building a plugin for Claude Code and Codex that shows how confident you should be in each important claim an AI agent makes, and the evidence behind it.
+This project is building a plugin for Claude Code and Codex that rates each important claim an AI agent makes, and shows the evidence behind the rating.
 
 This page is for agents that change the repository. An agent that only uses the plugin reads `docs/for-agents.md`.
 

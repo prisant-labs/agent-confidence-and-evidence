@@ -5,7 +5,7 @@
 | [A memo for a decision](#a-memo-for-a-decision) | All three skills on one page of text, and all eight statuses |
 | [A coding agent's report](#a-coding-agents-report) | `check` on "it is done", and a plan by `investigate` |
 
-**Everything in the texts is invented. The replies are real.** Each request on this page ran once on 2026-12-30, in Claude Code with the model `claude-opus-5-6`, no personal settings and the web off. Nobody edited what came back. After these runs, `check` got one more sentence, which tells it to ask before it runs anything that changes files. We wrote the texts with mistakes in them. So the examples show what a reply looks like, and they do not show how often a reply is right. [How we test](../how-we-test.md) covers that question, and the answer is not known yet.
+**Everything in the texts is invented. The replies are real.** Each request on this page ran once on 2026-12-30, in Claude Code with the model `claude-opus-5-6`, no personal settings and the web off. Nobody edited what came back. After these runs, `check` got one more sentence, which tells it to ask before it runs anything that changes files. On 2027-01-02, `annotate` and `investigate` got clearer rules for special cases, such as code inside a list and a brief for another agent. We wrote the texts with mistakes in them. So the examples show what a reply looks like, and they do not show how often a reply is right. [How we test](../how-we-test.md) covers that question, and the answer is not known yet.
 
 ## A memo for a decision
 
@@ -126,7 +126,7 @@ Nobody can check today whether the complaints will end. So the request asks for 
 - `annotate` marked the claim about the door counter "look here", and `check` did not. The rules leave room there, because it is not plain that the decision hangs on that claim.
 - `check` called the survey claim "sourced", and `annotate` called it "inferred". Both words say how a claim is known. Neither changed the status here.
 
-Later on the same day, we followed the steps below in a session with many other plugins and personal settings. That run of `check` marked the same five claims "look here". It rated "cost 189 euros in total" as High, where our first run said Medium. The other statuses were the same.
+Later on the same day, we followed the steps below in a session with many other plugins and personal settings. That run of `check` marked the same five claims "look here". It rated "cost 189 euros in total" as High, where our first run said Medium. The other statuses were the same. That reply is not published here.
 
 So treat a reply as a careful second reader, and not as a measurement.
 

@@ -10,6 +10,9 @@ Changes that a user of this project would notice. The format follows [Keep a Cha
 - The new `check` skill rates how far to trust the key claims in an answer, a file or pasted text.
 - The new `investigate` skill looks into one claim, or plans how to settle it.
 - The new `annotate` skill writes a copy of a Markdown document with confidence marks and the evidence.
+- `annotate` keeps text from a hidden comment out of the visible copy. It also has clearer rules for code inside a list, two claims in one sentence, quoted statements, and a page that only shows a mark as an example.
+- With `--fresh`, `annotate` and `investigate` tell the new agent to open no annotated copy, because an earlier rating stands there.
+- `investigate` tells the agent how to keep a brief for another agent in one block, so that you can copy all of it.
 - `check` and `investigate` tell the agent to ask before it runs anything that changes files, sends something or publishes something.
 - The plugin loads in Claude Code and in Codex.
 - A new page says [how to report a security problem](SECURITY.md) in private.
